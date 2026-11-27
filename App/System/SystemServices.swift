@@ -15,11 +15,25 @@ enum Haptics {
 // MARK: - Launch at login
 
 enum LoginItem {
-    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    enum State: Equatable {
+        case off, on
+        /// Registered, but switched off by the user in System Settings; only they can turn it back on.
+        case needsApproval
+    }
+
+    static var state: State {
+        switch SMAppService.mainApp.status {
+        case .enabled: .on
+        case .requiresApproval: .needsApproval
+        default: .off // includes `.notFound`, which macOS can also report before the first registration
+        }
+    }
 
     static func set(_ enabled: Bool) throws {
         if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
     }
+
+    static func openSystemSettings() { SMAppService.openSystemSettingsLoginItems() }
 }
 
 // MARK: - Global shortcuts (Carbon hot keys need no Accessibility permission)

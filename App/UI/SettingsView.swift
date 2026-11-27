@@ -7,7 +7,7 @@ struct SettingsView: View {
     @AppStorage("pillPower") private var showPower = true
     @AppStorage("pillRAM") private var showRAM = false
     @AppStorage("pillNet") private var showNet = false
-    @State private var launchAtLogin = LoginItem.isEnabled
+    @State private var loginState = LoginItem.state
     @State private var loginError: String?
 
     var body: some View {
@@ -15,7 +15,14 @@ struct SettingsView: View {
         TabView {
             Form {
                 Section {
-                    Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: { setLogin($0) }))
+                    Toggle("Open Zephyr when you log in", isOn: Binding(get: { loginState != .off }, set: { setLogin($0) }))
+                    Text("After a restart or shutdown, Zephyr starts in the menu bar with the fans on Automatic.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if loginState == .needsApproval {
+                        Label("macOS is blocking this. Switch Zephyr on under Login Items.", systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.orange)
+                        Button("Open Login Items…") { LoginItem.openSystemSettings() }
+                    }
                     if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
                 }
                 Section("Menu bar") {
@@ -61,6 +68,10 @@ struct SettingsView: View {
         .frame(width: 520, height: 430)
         .onAppear { store.controller.refreshHelperState(); AppPresence.showInDock() }
         .onDisappear { AppPresence.hideIfNoWindows() }
+        .onAppear { loginState = LoginItem.state }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            loginState = LoginItem.state
+        }
     }
 
     private func statusText(_ s: HelperState) -> String {
@@ -74,7 +85,14 @@ struct SettingsView: View {
     }
 
     private func setLogin(_ on: Bool) {
-        do { try LoginItem.set(on); loginError = nil } catch { loginError = error.localizedDescription }
-        launchAtLogin = LoginItem.isEnabled
+        do {
+            try LoginItem.set(on)
+            loginError = nil
+        } catch {
+            // Registering a login item the user has blocked throws; the approval message below explains that case.
+            loginError = LoginItem.state == .needsApproval ? nil
+                : "Couldn't change the login item. Use the signed copy of Zephyr in your Applications folder."
+        }
+        loginState = LoginItem.state
     }
 }

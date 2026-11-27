@@ -39,7 +39,7 @@ struct ZephyrApp: App {
 extension Scene {
     /// macOS 15+ can keep the window from opening at launch; macOS 14 is handled in DashboardView.
     func suppressedAtLaunch() -> some Scene {
-        if #available(macOS 15.0, *) { return self.defaultLaunchBehavior(.suppressed) }
+        if #available(macOS 15.0, *) { return self.defaultLaunchBehavior(.suppressed).restorationBehavior(.disabled) }
         return self
     }
 }
