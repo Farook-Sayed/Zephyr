@@ -25,7 +25,8 @@ xcodebuild -project Zephyr.xcodeproj -scheme Zephyr -configuration Release -deri
 codesign --verify --deep --strict "$APP"
 
 echo "▸ Creating DMG…"
-STAGE=$(mktemp -d); ditto "$APP" "$STAGE/Zephyr.app"; ln -s /Applications "$STAGE/Applications"
+STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
+ditto "$APP" "$STAGE/Zephyr.app"; ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname "Zephyr" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
 codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
 

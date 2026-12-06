@@ -59,9 +59,11 @@ final class FanController {
         let thresholdCeiling = 60.0
         #endif
         lidCoolThreshold = storedThreshold > 0 ? min(max(storedThreshold, 30), thresholdCeiling) : 45
-        // Launch argument for UI testing: `--mode manual`.
+        #if DEBUG
+        // Launch argument for testing: `--mode manual`. Not available in release builds.
         if let i = CommandLine.arguments.firstIndex(of: "--mode"), i + 1 < CommandLine.arguments.count,
            let m = FanMode(rawValue: CommandLine.arguments[i + 1]) { mode = m }
+        #endif
     }
 
     /// Called when an edit finishes (not on every drag frame).
@@ -115,12 +117,12 @@ final class FanController {
             if let version = await helper.ping() {
                 helperState = .ready
                 helperNotice = version == HelperConstants.helperVersion ? nil
-                    : "The installed fan helper (v\(version)) is out of date. Run scripts/install-helper.sh again to update it."
+                    : "The installed fan helper (v\(version)) is out of date. Download install-helper.sh from github.com/Farook-Sayed/Zephyr/releases and run it again to update it."
             } else {
                 helperNotice = nil
                 switch registered {
                 case .requiresApproval: helperState = .requiresApproval
-                case .ready: helperState = .unreachable("The fan helper is installed but refused or didn't answer this copy of Zephyr. Reinstall it for this app with scripts/install-helper.sh.")
+                case .ready: helperState = .unreachable("The fan helper is installed but refused or didn't answer this copy of Zephyr. Reinstall it with install-helper.sh from github.com/Farook-Sayed/Zephyr/releases.")
                 default: helperState = .notFound
                 }
             }
@@ -241,8 +243,11 @@ final class FanController {
         if !failsafeActive, hot >= Self.failsafeTrip, mode != .automatic {
             failsafeActive = true
             notifyFailsafe(temp: hot)
-        } else if failsafeActive, hot < Self.failsafeRelease || mode == .automatic {
+        } else if failsafeActive, hot < Self.failsafeRelease {
+            // The helper keeps the fans at maximum until the Mac has cooled, whatever mode is selected, so the
+            // app mirrors that instead of announcing "Automatic" while the fans are still forced.
             failsafeActive = false
+            if mode == .automatic { releaseToSystem() } // we were only holding them for the failsafe
         }
     }
 

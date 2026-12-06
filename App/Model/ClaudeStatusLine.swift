@@ -93,6 +93,11 @@ final class ClaudeConfigCache: @unchecked Sendable {
             lock.lock(); signature = ""; cached = nil; lock.unlock()
             return nil
         }
+        // Claude Code keeps conversation history in this file; refuse a pathologically large one rather than parse it.
+        if (values.fileSize ?? 0) > 16_000_000 {
+            lock.lock(); signature = ""; cached = nil; lock.unlock()
+            return nil
+        }
         let sig = "\(mtime.timeIntervalSince1970)|\(values.fileSize ?? 0)"
         lock.lock()
         if sig == signature { defer { lock.unlock() }; return cached }
@@ -147,7 +152,8 @@ final class ClaudeConfigCache: @unchecked Sendable {
             return AIQuotaWindow(id: id, title: title, usedPercent: used, resetsAt: parseDate(w.resets_at))
         }
         guard !windows.isEmpty else { return nil }
-        let reportedAt = cache.fetchedAtMs.map { Date(timeIntervalSince1970: $0 / 1000) } ?? fallbackDate
+        // Never trust a timestamp from the future: it would make every later, genuine reading look older.
+        let reportedAt = min(cache.fetchedAtMs.map { Date(timeIntervalSince1970: $0 / 1000) } ?? fallbackDate, Date())
         return AIQuotaReading(reportedAt: reportedAt, windows: windows)
     }
 
@@ -277,7 +283,7 @@ enum ClaudeQuotaClient {
         _ = fcntl(inputHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
         defer {
             outputHandle.readabilityHandler = nil
-            if process.isRunning { process.terminate() }
+            process.stopForcefully()
             try? inputHandle.close()
         }
         try process.run()
@@ -343,7 +349,7 @@ enum ClaudeQuotaClient {
                 continuation.yield(Data(pending[..<end]))
                 pending.removeSubrange(...end)
             }
-            if pending.count > 2_000_000 { continuation.finish() }
+            if pending.count > 2_000_000 { pending.removeAll(); continuation.finish() }
         }
     }
 }

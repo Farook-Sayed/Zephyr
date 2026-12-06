@@ -79,10 +79,16 @@ final class NetworkReader {
         info.upSinceBootBytes = Double(tx)
 
         // Primary interface and address.
-        if let store, let global = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
-           let primary = global["PrimaryInterface"] as? String {
-            info.connected = true
-            info.primaryInterface = primary
+        if let store {
+            // IPv6-only networks have no IPv4 entry, so check both.
+            for key in ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"] {
+                if let global = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any],
+                   let primary = global["PrimaryInterface"] as? String {
+                    info.connected = true
+                    info.primaryInterface = primary
+                    break
+                }
+            }
         }
         let addresses = Self.ipv4Addresses()
         info.vpnActive = addresses.keys.contains { $0.hasPrefix("utun") }
@@ -125,7 +131,7 @@ final class NetworkReader {
             var length = 0
             guard sysctl(&mib, UInt32(mib.count), nil, &length, nil, 0) == 0, length >= 132 else { continue }
             var buffer = [UInt8](repeating: 0, count: length)
-            guard sysctl(&mib, UInt32(mib.count), &buffer, &length, nil, 0) == 0 else { continue }
+            guard sysctl(&mib, UInt32(mib.count), &buffer, &length, nil, 0) == 0, length >= 132 else { continue }
             buffer.withUnsafeBytes { raw in
                 result[name] = (raw.loadUnaligned(fromByteOffset: 116, as: UInt64.self),
                                 raw.loadUnaligned(fromByteOffset: 124, as: UInt64.self))

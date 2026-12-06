@@ -75,19 +75,26 @@ final class FanDriver {
         if smc.exists("Ftst") { try? smc.writeByte("Ftst", 0) }
     }
 
+    /// True if any fan is still forced, e.g. left behind by a helper that crashed or was killed mid-override.
+    func anyForced() -> Bool {
+        for fan in limits { if let key = modeKey(fan.index), smc.number(key) == 1 { return true } }
+        return smc.exists("FS! ") && (smc.number("FS! ") ?? 0) != 0
+    }
+
     private var safetyKeys: [String] = []
 
     /// Hottest core-class sensor. The key list is rebuilt whenever it is empty, so one failed enumeration
     /// can never permanently disable the failsafe.
-    func hottestCoreSensor() -> Double {
+    /// `nil` when no sensor could be read, so callers can tell "cool" from "blind".
+    func hottestCoreSensor() -> Double? {
         if safetyKeys.isEmpty {
             safetyKeys = smc.allKeys().filter { key in
                 ["Tp", "Tm", "Te", "Tg", "TH", "TC", "TG"].contains { key.hasPrefix($0) } && ["flt ", "sp78"].contains(smc.read(key)?.type ?? "")
             }
         }
-        var hottest = 0.0
+        var hottest: Double?
         for key in safetyKeys {
-            if let v = smc.number(key), v > hottest, v < 150 { hottest = v }
+            if let v = smc.number(key), v > 0, v > (hottest ?? 0), v < 150 { hottest = v }
         }
         return hottest
     }
@@ -108,7 +115,7 @@ final class HelperService: NSObject, NSXPCListenerDelegate, ZephyrHelperProtocol
     /// Without a Team ID (ad-hoc build) the signing requirement alone is weak, so the app's path is pinned too.
     /// A team-signed helper relies on the kernel-checked code-signing requirement, so the app can live anywhere.
     private let pinsAppPath: Bool
-    private var connectionCount = 0
+    private var activeConnections = Set<ObjectIdentifier>()
 
     override init() {
         driver = FanDriver()
@@ -122,6 +129,11 @@ final class HelperService: NSObject, NSXPCListenerDelegate, ZephyrHelperProtocol
         requirement = HelperService.makeRequirement()
         pinsAppPath = !requirement.contains("certificate leaf")
         super.init()
+        // If an earlier helper died mid-override the SMC still holds the forced fans, with nothing watching them.
+        if let driver, driver.anyForced() {
+            print("fans were left forced by an earlier run; returning them to macOS")
+            driver.restoreAutomatic()
+        }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 1, repeating: 1.0)
         t.setEventHandler { [weak self] in self?.tick() }
@@ -164,17 +176,19 @@ final class HelperService: NSObject, NSXPCListenerDelegate, ZephyrHelperProtocol
         connection.setCodeSigningRequirement(requirement)
         connection.exportedInterface = NSXPCInterface(with: ZephyrHelperProtocol.self)
         connection.exportedObject = self
-        queue.async { self.connectionCount += 1 }
-        connection.invalidationHandler = { [weak self] in self?.clientDisconnected() }
-        connection.interruptionHandler = { [weak self] in self?.clientDisconnected() }
+        let id = ObjectIdentifier(connection)
+        queue.async { self.activeConnections.insert(id) }
+        connection.invalidationHandler = { [weak self] in self?.clientDisconnected(id) }
+        connection.interruptionHandler = { [weak self] in self?.clientDisconnected(id) }
         connection.resume()
         return true
     }
 
-    private func clientDisconnected() {
+    private func clientDisconnected(_ id: ObjectIdentifier) {
         queue.async {
-            self.connectionCount = max(0, self.connectionCount - 1)
-            if self.connectionCount == 0 { self.releaseToSystem(reason: "client disconnected") }
+            // Interruption and invalidation can both fire for one connection; only the first counts.
+            guard self.activeConnections.remove(id) != nil else { return }
+            if self.activeConnections.isEmpty { self.releaseToSystem(reason: "client disconnected") }
         }
     }
 
@@ -182,7 +196,17 @@ final class HelperService: NSObject, NSXPCListenerDelegate, ZephyrHelperProtocol
 
     private func tick() {
         guard let driver else { return }
-        let hot = driver.hottestCoreSensor()
+        // Idle (Automatic, no latched failsafe): macOS owns thermals and there is nothing to guard, so skip the sweep.
+        guard desired != nil || failsafe else { return }
+        guard let hot = driver.hottestCoreSensor() else {
+            // Without a temperature we can neither guard an override nor tell when a latched failsafe has cooled.
+            // Holding the fans blind is the unsafe choice, so hand them back to macOS.
+            print("temperature sensors unreadable; returning fans to macOS")
+            failsafe = false
+            desired = nil
+            driver.restoreAutomatic()
+            return
+        }
         lastMaxTemp = hot
         // In Automatic macOS owns thermal management. If the failsafe was latched when the override ended,
         // keep the fans at maximum until the system has cooled, then hand control back.
@@ -235,19 +259,37 @@ final class HelperService: NSObject, NSXPCListenerDelegate, ZephyrHelperProtocol
                 self.releaseToSystem(reason: "requested")
                 return reply(nil)
             }
+            // Refuse to hold an override we cannot watch: with no readable temperature the 95 °C failsafe would be blind.
+            guard let hot = driver.hottestCoreSensor() else {
+                self.failsafe = false
+                self.desired = nil
+                driver.restoreAutomatic()
+                return reply("Temperature sensors unreadable, so the fans were left to macOS")
+            }
+            self.lastMaxTemp = hot
             if self.failsafe { self.desired = values; return reply(nil) }
             var firstError: String?
+            var wroteAny = false
             for fan in driver.limits where fan.index < values.count {
                 let rpm = values[fan.index]
                 do {
                     if rpm < 0 {
                         driver.release(fan: fan.index)
+                        wroteAny = true
                     } else {
                         try driver.setTarget(fan: fan, rpm: rpm)
+                        wroteAny = true
                     }
                 } catch {
                     firstError = firstError ?? "\(error)"
                 }
+            }
+            if !wroteAny, firstError != nil {
+                // Nothing took effect, but a fan may have been forced before its target write failed: clear it
+                // rather than leave it forced and unguarded.
+                driver.restoreAutomatic()
+                self.desired = nil
+                return reply(firstError)
             }
             self.desired = values
             reply(firstError)
@@ -264,7 +306,6 @@ final class HelperService: NSObject, NSXPCListenerDelegate, ZephyrHelperProtocol
 
     func status(reply: @escaping ([String: NSNumber]) -> Void) {
         queue.async {
-            self.lastContact = Date()
             reply(["override": NSNumber(value: self.desired != nil),
                    "failsafe": NSNumber(value: self.failsafe),
                    "maxTemp": NSNumber(value: self.lastMaxTemp)])

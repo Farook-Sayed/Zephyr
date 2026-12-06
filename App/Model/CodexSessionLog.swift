@@ -25,7 +25,7 @@ final class CodexSessionLog: @unchecked Sendable {
 
         var reading: AIQuotaReading?
         for file in files {
-            if let r = Self.readTail(of: file.url) { reading = r; break }
+            if let r = Self.readTail(of: file.url, fallback: file.date) { reading = r; break }
         }
         lock.lock(); signature = sig; cached = reading; lock.unlock()
         return reading
@@ -83,7 +83,7 @@ final class CodexSessionLog: @unchecked Sendable {
     private static let marker = Data("\"rate_limits\"".utf8)
 
     /// Scans the last part of a log (newest events last) and keeps the latest event for each limit bucket.
-    private static func readTail(of url: URL, bytes: Int = 600_000) -> AIQuotaReading? {
+    private static func readTail(of url: URL, fallback: Date, bytes: Int = 600_000) -> AIQuotaReading? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd() else { return nil }
@@ -99,7 +99,7 @@ final class CodexSessionLog: @unchecked Sendable {
             guard let line = try? decoder.decode(Line.self, from: Data(raw)),
                   let limits = line.payload?.rate_limits, limits.primary != nil || limits.secondary != nil else { continue }
             let key = limits.limit_id ?? "codex"
-            if perBucket[key] == nil { perBucket[key] = (limits, parse(line.timestamp) ?? Date()) }
+            if perBucket[key] == nil { perBucket[key] = (limits, min(parse(line.timestamp) ?? fallback, Date())) }
         }
         guard !perBucket.isEmpty else { return nil }
 

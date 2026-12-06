@@ -64,6 +64,7 @@ final class StorageReader: @unchecked Sendable {
     private var smartStatus: String?
     private var model: String?
     private var lastSmartCheck = Date.distantPast
+    private var smartInFlight = false
 
     func read() -> StorageInfo {
         var totalRead = 0.0, totalWrite = 0.0
@@ -83,12 +84,15 @@ final class StorageReader: @unchecked Sendable {
         info.readSinceBootBytes = totalRead
         info.writtenSinceBootBytes = totalWrite
 
-        if now.timeIntervalSince(lastSmartCheck) > 600 {
-            lastSmartCheck = now
+        smartLock.lock()
+        let due = now.timeIntervalSince(lastSmartCheck) > 600 && !smartInFlight
+        if due { lastSmartCheck = now; smartInFlight = true }
+        smartLock.unlock()
+        if due {
             // diskutil can stall (e.g. a failing external drive); never let it block the telemetry/heartbeat loop.
             DispatchQueue.global(qos: .utility).async { [self] in
                 let r = Self.querySMART()
-                smartLock.lock(); smartStatus = r.status; model = r.model; smartLock.unlock()
+                smartLock.lock(); smartStatus = r.status; model = r.model; smartInFlight = false; smartLock.unlock()
             }
         }
         smartLock.lock(); info.smartStatus = smartStatus; info.model = model; smartLock.unlock()
@@ -104,8 +108,12 @@ final class StorageReader: @unchecked Sendable {
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
         guard (try? task.run()) != nil else { return (nil, nil) }
+        // Give up after 10 s so a stalled disk system can't pile up blocked threads and processes.
+        let deadline = DispatchWorkItem { task.stopForcefully() }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 10, execute: deadline)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
+        deadline.cancel()
         guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return (nil, nil) }
         return (plist["SMARTStatus"] as? String, plist["MediaName"] as? String)
     }

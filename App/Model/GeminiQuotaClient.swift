@@ -105,7 +105,7 @@ enum GeminiQuotaClient {
         defer {
             handle.readabilityHandler = nil
             continuation.finish()
-            if process.isRunning { process.terminate() }
+            process.stopForcefully()
         }
 
         do { try process.run() } catch { throw Failure.disconnected }

@@ -59,19 +59,33 @@ final class HelperClient {
         return c
     }
 
-    private func perform<T>(_ body: @escaping (ZephyrHelperProtocol, @escaping (T) -> Void) -> Void,
+    /// Every call has a deadline: a stalled helper must never hang the app, least of all while it is quitting.
+    private func perform<T>(timeout: TimeInterval = 5,
+                            _ body: @escaping (ZephyrHelperProtocol, @escaping (T) -> Void) -> Void,
                             onFailure: @escaping (Error) -> T) async -> T {
         let c = makeConnection()
         return await withCheckedContinuation { (cont: CheckedContinuation<T, Never>) in
             let gate = OnceGate()
+            let watchdog = DispatchWorkItem { [weak self, weak c] in
+                guard gate.claim() else { return }
+                cont.resume(returning: onFailure(HelperTimeout()))
+                // A connection to a helper that stopped answering is useless: start a fresh one next time.
+                Task { @MainActor in
+                    if let c, self?.connection === c { self?.connection = nil; c.invalidate() }
+                }
+            }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout, execute: watchdog)
             let proxy = c.remoteObjectProxyWithErrorHandler { error in
+                watchdog.cancel()
                 if gate.claim() { cont.resume(returning: onFailure(error)) }
             } as? ZephyrHelperProtocol
             guard let proxy else {
+                watchdog.cancel()
                 if gate.claim() { cont.resume(returning: onFailure(CocoaError(.xpcConnectionInvalid))) }
                 return
             }
             body(proxy) { value in
+                watchdog.cancel()
                 if gate.claim() { cont.resume(returning: value) }
             }
         }
@@ -85,13 +99,17 @@ final class HelperClient {
     }
 
     func restoreAutomatic() async -> String? {
-        await perform({ proxy, reply in proxy.restoreAutomatic(reply: reply) },
+        await perform(timeout: 2, { proxy, reply in proxy.restoreAutomatic(reply: reply) },
                       onFailure: { "\($0.localizedDescription)" })
     }
 
     func ping() async -> String? {
-        await perform({ proxy, reply in proxy.version { reply($0) } }, onFailure: { _ in nil })
+        await perform(timeout: 3, { proxy, reply in proxy.version { reply($0) } }, onFailure: { _ in nil })
     }
+}
+
+private struct HelperTimeout: LocalizedError {
+    var errorDescription: String? { "The fan helper didn't answer in time." }
 }
 
 private final class OnceGate: @unchecked Sendable {

@@ -3,7 +3,7 @@ import Foundation
 // Quota types and the Claude status-line recorder. Shared by the app and the tiny `ZephyrUsage` command-line
 // helper that Claude Code launches, so this file must stay Foundation-only (fast process start-up).
 
-struct AIQuotaWindow: Codable, Identifiable, Equatable {
+struct AIQuotaWindow: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let title: String
     let usedPercent: Double
@@ -14,7 +14,7 @@ struct AIQuotaWindow: Codable, Identifiable, Equatable {
     func isCurrent(at date: Date) -> Bool { resetsAt.map { $0 > date } ?? true }
 }
 
-struct AIQuotaReading: Codable, Equatable {
+struct AIQuotaReading: Codable, Equatable, Sendable {
     let reportedAt: Date
     let windows: [AIQuotaWindow]
 

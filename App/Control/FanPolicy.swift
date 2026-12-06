@@ -92,8 +92,11 @@ enum FanPolicy {
 
     /// Lid-closed cool-down: hand the fans to macOS once everything is at or below `threshold`, and take them back
     /// only after the Mac warms to `threshold + margin`, so a reading on the boundary can't flip the fans on and off.
+    /// With the lid closed and no reading at all, macOS keeps the fans.
     static func coolDown(active: Bool, lidClosed: Bool, enabled: Bool, hottest: Double?, threshold: Double, margin: Double) -> Bool {
-        guard enabled, lidClosed, let hottest else { return false }
+        guard enabled, lidClosed else { return false }
+        // No temperature to judge by: leaving the fans with macOS is safer than holding a possibly low manual speed blind.
+        guard let hottest else { return true }
         return active ? hottest <= threshold + margin : hottest <= threshold
     }
 

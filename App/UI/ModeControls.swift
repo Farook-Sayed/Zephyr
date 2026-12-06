@@ -74,7 +74,7 @@ struct HelperBanner: View {
     private func detail(_ s: HelperState) -> String {
         switch s {
         case .requiresApproval: "Allow “Zephyr” under System Settings → General → Login Items & Extensions."
-        case .notFound: "The fan helper isn't installed or can't be reached. Run scripts/install-helper.sh with the path to this Zephyr.app once in Terminal (asks for your admin password)."
+        case .notFound: "The fan helper isn't installed or can't be reached. Download install-helper.sh from github.com/Farook-Sayed/Zephyr/releases and run it once in Terminal (it asks for your admin password)."
         case .unreachable(let m): m
         default: "Reading sensors works as-is. Changing fan speed needs a small background helper — you approve it once."
         }

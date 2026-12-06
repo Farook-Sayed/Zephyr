@@ -126,7 +126,7 @@ enum CodexQuotaClient {
         _ = fcntl(inputHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
         defer {
             outputHandle.readabilityHandler = nil
-            if process.isRunning { process.terminate() }
+            process.stopForcefully()
             try? inputHandle.close()
         }
         try process.run()
@@ -166,7 +166,7 @@ enum CodexQuotaClient {
                 continuation.yield(Data(pending[..<end]))
                 pending.removeSubrange(...end)
             }
-            if pending.count > 2_000_000 { continuation.finish() }
+            if pending.count > 2_000_000 { pending.removeAll(); continuation.finish() }
         }
     }
 }

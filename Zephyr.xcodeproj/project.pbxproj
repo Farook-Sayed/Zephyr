@@ -42,6 +42,7 @@
 		B5FD26434C22B7B3ECEBC710 /* MemoryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39822D3DF0876A3C01FD0EF7 /* MemoryPage.swift */; };
 		BDFE901BA5465CA1413689FE /* ZephyrHelper in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 7331D8DFAD5965F9F6E580ED /* ZephyrHelper */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C0962A019392EF8F98095F07 /* MemoryReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24E4F313DF431A3CE7F98E3B /* MemoryReader.swift */; };
+		C65CCA8E6E039DEF471AD0ED /* ProcessSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ADD7F6BD102D6C4EF3CBB07 /* ProcessSupport.swift */; };
 		CA712023BC979F46268C624E /* ZephyrUsage in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = AC14B31577FF4F03638D69EB /* ZephyrUsage */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		CFBCB905E6074EE5639EA406 /* IORegistrySensors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 835A03A9FD36D9C79915C2EF /* IORegistrySensors.swift */; };
 		DBD2EF807DB3684CD877635B /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4F405CC1DA03EA7B90E2F51 /* main.swift */; };
@@ -114,6 +115,7 @@
 		5165A0B62861E87763771816 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
 		54AB537717AB2A62080529CB /* AppPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPresence.swift; sourceTree = "<group>"; };
 		55BC30818F2C7628026F88DC /* ClaudeStatusLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStatusLine.swift; sourceTree = "<group>"; };
+		5ADD7F6BD102D6C4EF3CBB07 /* ProcessSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessSupport.swift; sourceTree = "<group>"; };
 		5E5F57AA891802A09A43AE61 /* SensorHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorHub.swift; sourceTree = "<group>"; };
 		6215CD0A4A00920714EA738A /* FanPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FanPolicy.swift; sourceTree = "<group>"; };
 		6547E613AA748A4D8CEEEF81 /* QuotaRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaRecorder.swift; sourceTree = "<group>"; };
@@ -208,6 +210,7 @@
 			children = (
 				54AB537717AB2A62080529CB /* AppPresence.swift */,
 				02BBA7552C00FC552380735D /* MenuBarPages.swift */,
+				5ADD7F6BD102D6C4EF3CBB07 /* ProcessSupport.swift */,
 				71A5985749BDDA01BF6F3EE0 /* SystemServices.swift */,
 			);
 			path = System;
@@ -433,6 +436,7 @@
 				A1BB94A6A0DA112B31374148 /* Models.swift in Sources */,
 				FC7F0D340CCFC5E4ECFF8B34 /* NetworkPage.swift in Sources */,
 				136C98EE575C764040E7C996 /* NetworkReader.swift in Sources */,
+				C65CCA8E6E039DEF471AD0ED /* ProcessSupport.swift in Sources */,
 				3B313F67985E5D418EB47AE9 /* QuotaRecorder.swift in Sources */,
 				8104A4CB2E2AB8B39A2D41A0 /* SMC.swift in Sources */,
 				9711ABC1F1ACB41FA7C85E59 /* SMCSensors.swift in Sources */,

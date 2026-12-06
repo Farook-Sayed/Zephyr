@@ -45,7 +45,8 @@ final class SMCSensors {
     }
 
     func fans() -> [FanReading] {
-        (0..<fanCount).compactMap { i in
+        let legacyMask = Int(smc.number("FS! ") ?? 0) // older Intel Macs: one bit per fan
+        return (0..<fanCount).compactMap { i in
             guard let rpm = smc.number("F\(i)Ac") else { return nil }
             let mn = smc.number("F\(i)Mn") ?? lastKnownLimits[i]?.0 ?? 0
             let mx = smc.number("F\(i)Mx") ?? lastKnownLimits[i]?.1 ?? 0
@@ -53,7 +54,7 @@ final class SMCSensors {
             let name = fanCount == 2 ? (i == 0 ? "Left Fan" : "Right Fan") : "Fan \(i + 1)"
             return FanReading(id: i, name: name, rpm: rpm, minRPM: mn, maxRPM: mx,
                               targetRPM: smc.number("F\(i)Tg") ?? rpm,
-                              isForced: (smc.number("F\(i)md") ?? smc.number("F\(i)Md") ?? 0) == 1)
+                              isForced: smc.number("F\(i)md").map { $0 == 1 } ?? smc.number("F\(i)Md").map { $0 == 1 } ?? ((legacyMask >> i) & 1 == 1))
         }
     }
 
