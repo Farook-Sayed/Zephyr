@@ -50,6 +50,18 @@ struct SettingsView: View {
             .tabItem { Label("General", systemImage: "gearshape") }
 
             Form {
+                Section("When the lid is closed") {
+                    Toggle("Let macOS take the fans when the Mac is cool", isOn: Binding(
+                        get: { store.controller.lidCoolDownEnabled }, set: { store.controller.lidCoolDownEnabled = $0 }))
+                    if store.controller.lidCoolDownEnabled {
+                        Stepper(value: Binding(get: { store.controller.lidCoolThreshold }, set: { store.controller.lidCoolThreshold = $0 }),
+                                in: 30...60, step: 1) {
+                            Text("Hand over at or below \(Int(store.controller.lidCoolThreshold)) °C")
+                        }
+                    }
+                    Text("Applies in every mode, including Full Blast. It uses the hottest of CPU, GPU and SSD, only while the lid is closed (a Mac awake with an external display). Your own setting returns \(Int(FanController.lidResumeMargin)) °C higher, or when you open the lid.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Fan helper") {
                     LabeledContent("Status", value: statusText(store.controller.helperState))
                     HStack {
@@ -65,7 +77,7 @@ struct SettingsView: View {
             .formStyle(.grouped)
             .tabItem { Label("Fan Control", systemImage: "fan") }
         }
-        .frame(width: 520, height: 430)
+        .frame(width: 520, height: 560)
         .onAppear { store.controller.refreshHelperState(); AppPresence.showInDock() }
         .onDisappear { AppPresence.hideIfNoWindows() }
         .onAppear { loginState = LoginItem.state }

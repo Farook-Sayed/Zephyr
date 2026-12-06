@@ -44,6 +44,7 @@ actor SensorHub {
         s.storage = storage.read()
         s.gpu = GPUReader.read()
         s.memory = memory.read(includeProcesses: detailed)
+        s.lidClosed = LidMonitor.isClosed
         s.network = network.read(includeWifi: detailed)
         s.pressure = ThermalPressure(ProcessInfo.processInfo.thermalState)
         return s

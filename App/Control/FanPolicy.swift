@@ -90,6 +90,13 @@ enum FanPolicy {
         return last.percent
     }
 
+    /// Lid-closed cool-down: hand the fans to macOS once everything is at or below `threshold`, and take them back
+    /// only after the Mac warms to `threshold + margin`, so a reading on the boundary can't flip the fans on and off.
+    static func coolDown(active: Bool, lidClosed: Bool, enabled: Bool, hottest: Double?, threshold: Double, margin: Double) -> Bool {
+        guard enabled, lidClosed, let hottest else { return false }
+        return active ? hottest <= threshold + margin : hottest <= threshold
+    }
+
     /// Limits how fast a target may move so ramps are inaudible-ish (RPM per second).
     static func slew(current: Double, target: Double, dt: Double, up: Double, down: Double) -> Double {
         let delta = target - current

@@ -42,6 +42,9 @@ enum SelfTest {
             if let c = CodexSessionLog().latest() {
                 print("Codex (session log, \(Int(Date().timeIntervalSince(t0) * 1000)) ms): " + c.windows.map { "\($0.title) \(Int($0.remainingPercent.rounded()))% left" }.joined(separator: ", ") + " — reported \(Int(Date().timeIntervalSince(c.reportedAt) / 60)) min ago")
             } else { print("Codex (session log): no reading") }
+            print("Lid: \(s.lidClosed ? "closed" : "open")")
+            let cd = { (a: Bool, lid: Bool, h: Double?) in FanPolicy.coolDown(active: a, lidClosed: lid, enabled: true, hottest: h, threshold: 45, margin: 5) }
+            print("Lid cool-down rule: cool+closed→\(cd(false, true, 44))  boundary 45→\(cd(false, true, 45))  warm 46→\(cd(false, true, 46))  already active at 49→\(cd(true, true, 49))  at 51→\(cd(true, true, 51))  lid open→\(cd(true, false, 30))  no reading→\(cd(false, true, nil))")
             let rec = "/Applications/Zephyr.app/Contents/MacOS/ZephyrUsage"
             let stacked = "zephyr_input=$(/bin/cat); printf '%s' \"$zephyr_input\" | '\(rec)'; printf '%s' \"$zephyr_input\" | (\n'/x/Zephyr' --record-claude-usage\n)"
             let own = "~/.claude/my-line.sh"

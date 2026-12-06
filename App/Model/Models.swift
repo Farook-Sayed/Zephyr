@@ -152,6 +152,7 @@ struct Snapshot: Codable, Sendable, Equatable {
     var storage = StorageInfo()
     var gpu = GPUInfo()
     var memory = MemoryInfo.empty
+    var lidClosed = false
     var network = NetworkInfo.empty
     var pressure = ThermalPressure.nominal
 

@@ -12,10 +12,15 @@ final class FanController {
     var syncAll: Bool { didSet { defaults.set(syncAll, forKey: "syncAll") } }
     var manualPercent: [Double] { didSet { defaults.set(manualPercent, forKey: "manualPercent") } }
     var curveNodes: [CurveNode]
+    /// With the lid closed and the Mac cool, give the fans back to macOS whatever mode is selected.
+    var lidCoolDownEnabled: Bool { didSet { defaults.set(lidCoolDownEnabled, forKey: "lidCoolEnabled") } }
+    /// "Cool" means the hottest of CPU, GPU and SSD is at or below this (°C).
+    var lidCoolThreshold: Double { didSet { defaults.set(lidCoolThreshold, forKey: "lidCoolThreshold") } }
     var curveSensor: CurveSensor { didSet { defaults.set(curveSensor.rawValue, forKey: "curveSensor") } }
 
     // MARK: State
     private(set) var failsafeActive = false
+    private(set) var coolDownActive = false
     private(set) var helperState: HelperState = .notInstalled
     private(set) var helperNotice: String?
     private(set) var lastError: String?
@@ -35,6 +40,7 @@ final class FanController {
 
     static let failsafeTrip = HelperConstants.criticalTemperature
     static let failsafeRelease = HelperConstants.criticalRelease
+    static let lidResumeMargin = 5.0
 
     init() {
         syncAll = defaults.object(forKey: "syncAll") as? Bool ?? true
@@ -45,6 +51,14 @@ final class FanController {
         } else {
             curveNodes = FanPolicy.defaultCurve
         }
+        lidCoolDownEnabled = defaults.object(forKey: "lidCoolEnabled") as? Bool ?? true
+        let storedThreshold = defaults.double(forKey: "lidCoolThreshold")
+        #if DEBUG
+        let thresholdCeiling = 99.0 // tests can treat a warm Mac as cool; release builds are capped at 60 °C
+        #else
+        let thresholdCeiling = 60.0
+        #endif
+        lidCoolThreshold = storedThreshold > 0 ? min(max(storedThreshold, 30), thresholdCeiling) : 45
         // Launch argument for UI testing: `--mode manual`.
         if let i = CommandLine.arguments.firstIndex(of: "--mode"), i + 1 < CommandLine.arguments.count,
            let m = FanMode(rawValue: CommandLine.arguments[i + 1]) { mode = m }
@@ -172,7 +186,10 @@ final class FanController {
         guard !snap.fans.isEmpty else { return }
         ensureManualCapacity(snap.fans.count)
         updateFailsafe(snap)
+        updateCoolDown(snap)
 
+        // Lid closed and cool: macOS has the fans. The safety limits above still apply if that changes.
+        guard !coolDownActive else { return }
         guard mode != .automatic || failsafeActive else { return }
 
         let controlTemp = [snap.cpuMax, snap.gpuTemp].compactMap { $0 }.max()
@@ -203,6 +220,20 @@ final class FanController {
         }
         lastTargets = targets
         send(targets)
+    }
+
+    private func updateCoolDown(_ snap: Snapshot) {
+        let next = FanPolicy.coolDown(active: coolDownActive, lidClosed: snap.lidClosed,
+                                      enabled: lidCoolDownEnabled && mode != .automatic && !failsafeActive,
+                                      hottest: snap.hottestCore, threshold: lidCoolThreshold, margin: Self.lidResumeMargin)
+        guard next != coolDownActive else { return }
+        coolDownActive = next
+        slewState.removeAll()
+        lastSentTargets = []
+        if next {
+            generation += 1 // drop any fan command still queued from before the hand-over
+            releaseToSystem()
+        }
     }
 
     private func updateFailsafe(_ snap: Snapshot) {
@@ -251,6 +282,7 @@ final class FanController {
 
     var statusLine: String {
         if failsafeActive { return "Safety override active" }
+        if coolDownActive { return "Lid closed and cool: macOS has the fans" }
         if mode != .automatic, !helperState.isReady { return "Fan helper required" }
         return mode == .automatic ? "Handled by macOS" : mode.title
     }
