@@ -82,7 +82,7 @@ struct NetworkPage: View {
             StatRow(label: "Type", value: n.kind)
             StatRow(label: "Interface", value: n.primaryInterface ?? "—")
             StatRow(label: "Local IP", value: n.localIPv4 ?? "—")
-            StatRow(label: "VPN", value: n.vpnActive ? "Active" : "Off")
+            StatRow(label: "VPN tunnel", value: n.vpnActive ? "Detected" : "Not detected")
         }
     }
 }

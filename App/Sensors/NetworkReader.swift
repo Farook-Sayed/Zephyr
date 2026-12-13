@@ -49,7 +49,7 @@ struct NetworkInfo: Codable, Sendable, Equatable {
 /// quality from CoreWLAN. Only physical interfaces are summed so a VPN tunnel doesn't double-count traffic.
 final class NetworkReader {
     private var lastCounters: [String: (rx: UInt64, tx: UInt64)] = [:]
-    private var lastDate: Date?
+    private var lastDate: ContinuousClock.Instant?
     private var tick = 0
     private var cachedWifi: WifiInfo?
     private let store = SCDynamicStoreCreate(nil, "Zephyr" as CFString, nil, nil)
@@ -57,7 +57,7 @@ final class NetworkReader {
     func read(includeWifi: Bool) -> NetworkInfo {
         var info = NetworkInfo()
         let counters = Self.interfaceCounters()
-        let now = Date()
+        let now = ContinuousClock.now
 
         var rx: UInt64 = 0, tx: UInt64 = 0, dRx: UInt64 = 0, dTx: UInt64 = 0
         for (name, c) in counters where Self.isPhysical(name) {
@@ -69,7 +69,7 @@ final class NetworkReader {
             }
         }
         if let last = lastDate {
-            let dt = max(now.timeIntervalSince(last), 0.001)
+            let dt = max((now - last) / .seconds(1), 0.001)
             info.downBytesPerSec = Double(dRx) / dt
             info.upBytesPerSec = Double(dTx) / dt
         }
@@ -79,19 +79,22 @@ final class NetworkReader {
         info.upSinceBootBytes = Double(tx)
 
         // Primary interface and address.
+        var tunnelRoute = false
         if let store {
             // IPv6-only networks have no IPv4 entry, so check both.
             for key in ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"] {
                 if let global = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any],
                    let primary = global["PrimaryInterface"] as? String {
                     info.connected = true
-                    info.primaryInterface = primary
-                    break
+                    if info.primaryInterface == nil { info.primaryInterface = primary }
+                    if primary.hasPrefix("utun") { tunnelRoute = true }
                 }
             }
         }
         let addresses = Self.ipv4Addresses()
-        info.vpnActive = addresses.keys.contains { $0.hasPrefix("utun") }
+        // A tunnel carrying the default route for either protocol, or one holding an IPv4 address. macOS keeps
+        // idle IPv6-only tunnels of its own, so those alone don't count.
+        info.vpnActive = tunnelRoute || addresses.keys.contains { $0.hasPrefix("utun") }
         if let p = info.primaryInterface { info.localIPv4 = addresses[p] }
 
         let client = CWWiFiClient.shared()

@@ -1,25 +1,44 @@
 import Foundation
 import IOKit
 
-// The HID event system exposes the PMU die sensors on Apple Silicon. These symbols live in IOKit but
-// are not in the public headers, so they are bound by name.
+// The HID event system exposes the PMU die sensors on Apple Silicon. These symbols live in IOKit but are not in
+// the public headers, so they are looked up at run time: if one goes missing, these readings disappear instead of
+// the app failing to launch.
 private typealias HIDRef = CFTypeRef
 
-@_silgen_name("IOHIDEventSystemClientCreate")
-private func IOHIDEventSystemClientCreate(_ allocator: CFAllocator?) -> Unmanaged<HIDRef>?
-@_silgen_name("IOHIDEventSystemClientSetMatching")
-private func IOHIDEventSystemClientSetMatching(_ client: HIDRef, _ matching: CFDictionary) -> Int32
-@_silgen_name("IOHIDEventSystemClientCopyServices")
-private func IOHIDEventSystemClientCopyServices(_ client: HIDRef) -> Unmanaged<CFArray>?
-@_silgen_name("IOHIDServiceClientCopyProperty")
-private func IOHIDServiceClientCopyProperty(_ service: HIDRef, _ key: CFString) -> Unmanaged<CFTypeRef>?
-@_silgen_name("IOHIDServiceClientCopyEvent")
-private func IOHIDServiceClientCopyEvent(_ service: HIDRef, _ type: Int64, _ matching: CFTypeRef?, _ options: UInt32) -> Unmanaged<HIDRef>?
-@_silgen_name("IOHIDEventGetFloatValue")
-private func IOHIDEventGetFloatValue(_ event: HIDRef, _ field: Int32) -> Double
+private struct HIDSymbols {
+    let create: @convention(c) (CFAllocator?) -> Unmanaged<HIDRef>?
+    let setMatching: @convention(c) (HIDRef, CFDictionary) -> Int32
+    let copyServices: @convention(c) (HIDRef) -> Unmanaged<CFArray>?
+    let copyProperty: @convention(c) (HIDRef, CFString) -> Unmanaged<CFTypeRef>?
+    let copyEvent: @convention(c) (HIDRef, Int64, CFTypeRef?, UInt32) -> Unmanaged<HIDRef>?
+    let floatValue: @convention(c) (HIDRef, Int32) -> Double
+
+    init?() {
+        guard let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW) else { return nil }
+        func sym<T>(_ name: String, as _: T.Type) -> T? {
+            guard let p = dlsym(handle, name) else { return nil }
+            return unsafeBitCast(p, to: T.self)
+        }
+        guard let create = sym("IOHIDEventSystemClientCreate", as: (@convention(c) (CFAllocator?) -> Unmanaged<HIDRef>?).self),
+              let setMatching = sym("IOHIDEventSystemClientSetMatching", as: (@convention(c) (HIDRef, CFDictionary) -> Int32).self),
+              let copyServices = sym("IOHIDEventSystemClientCopyServices", as: (@convention(c) (HIDRef) -> Unmanaged<CFArray>?).self),
+              let copyProperty = sym("IOHIDServiceClientCopyProperty", as: (@convention(c) (HIDRef, CFString) -> Unmanaged<CFTypeRef>?).self),
+              let copyEvent = sym("IOHIDServiceClientCopyEvent", as: (@convention(c) (HIDRef, Int64, CFTypeRef?, UInt32) -> Unmanaged<HIDRef>?).self),
+              let floatValue = sym("IOHIDEventGetFloatValue", as: (@convention(c) (HIDRef, Int32) -> Double).self)
+        else { return nil }
+        self.create = create
+        self.setMatching = setMatching
+        self.copyServices = copyServices
+        self.copyProperty = copyProperty
+        self.copyEvent = copyEvent
+        self.floatValue = floatValue
+    }
+}
 
 /// Reads the `PMU tdie*` / `PMU tdev*` / gas-gauge temperature services.
 final class HIDTemperatures {
+    private let hid: HIDSymbols
     private let client: HIDRef
     private var services: [(name: String, ref: HIDRef)] = []
 
@@ -27,13 +46,14 @@ final class HIDTemperatures {
     private static let temperatureField: Int32 = 15 << 16
 
     init?() {
-        guard let c = IOHIDEventSystemClientCreate(kCFAllocatorDefault)?.takeRetainedValue() else { return nil }
+        guard let symbols = HIDSymbols(), let c = symbols.create(kCFAllocatorDefault)?.takeRetainedValue() else { return nil }
+        hid = symbols
         client = c
         let matching: [String: Any] = ["PrimaryUsagePage": 0xFF00, "PrimaryUsage": 5]
-        _ = IOHIDEventSystemClientSetMatching(client, matching as CFDictionary)
-        guard let list = IOHIDEventSystemClientCopyServices(client)?.takeRetainedValue() as? [HIDRef] else { return nil }
+        _ = hid.setMatching(client, matching as CFDictionary)
+        guard let list = hid.copyServices(client)?.takeRetainedValue() as? [HIDRef] else { return nil }
         for s in list {
-            if let name = IOHIDServiceClientCopyProperty(s, "Product" as CFString)?.takeRetainedValue() as? String {
+            if let name = hid.copyProperty(s, "Product" as CFString)?.takeRetainedValue() as? String {
                 // Keep only the services read() uses; polling every matching sensor is wasted IPC.
                 if name.hasPrefix("PMU tdie") || name.hasPrefix("PMU tdev") || name == "gas gauge battery" { services.append((name, s)) }
             }
@@ -44,8 +64,8 @@ final class HIDTemperatures {
     func read() -> [TempReading] {
         var out: [TempReading] = []
         for (index, (name, ref)) in services.enumerated() {
-            guard let event = IOHIDServiceClientCopyEvent(ref, Self.temperatureEventType, nil, 0)?.takeRetainedValue() else { continue }
-            let c = IOHIDEventGetFloatValue(event, Self.temperatureField)
+            guard let event = hid.copyEvent(ref, Self.temperatureEventType, nil, 0)?.takeRetainedValue() else { continue }
+            let c = hid.floatValue(event, Self.temperatureField)
             guard c > 5, c < 150 else { continue }
             if name.hasPrefix("PMU tdie") {
                 let n = name.replacingOccurrences(of: "PMU tdie", with: "")

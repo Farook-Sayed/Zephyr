@@ -3,15 +3,22 @@ import IOKit
 
 enum IORegistry {
     static func properties(matching className: String) -> [[String: Any]] {
+        entries(matching: className).map(\.properties)
+    }
+
+    /// With each service's registry ID, which stays the same for as long as it exists.
+    static func entries(matching className: String) -> [(id: UInt64, properties: [String: Any])] {
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(className), &iterator) == KERN_SUCCESS else { return [] }
         defer { IOObjectRelease(iterator) }
-        var result: [[String: Any]] = []
+        var result: [(id: UInt64, properties: [String: Any])] = []
         while case let entry = IOIteratorNext(iterator), entry != 0 {
             var props: Unmanaged<CFMutableDictionary>?
-            if IORegistryEntryCreateCFProperties(entry, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+            var id: UInt64 = 0
+            if IORegistryEntryGetRegistryEntryID(entry, &id) == KERN_SUCCESS,
+               IORegistryEntryCreateCFProperties(entry, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
                let dict = props?.takeRetainedValue() as? [String: Any] {
-                result.append(dict)
+                result.append((id, dict))
             }
             IOObjectRelease(entry)
         }
@@ -58,31 +65,37 @@ enum BatteryReader {
 /// Aggregated block-storage counters (bytes since boot) and the SMART verdict.
 final class StorageReader: @unchecked Sendable {
     private let smartLock = NSLock()
-    private var lastRead: Double?
-    private var lastWrite: Double?
-    private var lastDate: Date?
+    private var last: [UInt64: (read: Double, write: Double, at: ContinuousClock.Instant)] = [:]
+    private var sinceBoot: (read: Double, write: Double)?
     private var smartStatus: String?
     private var model: String?
     private var lastSmartCheck = Date.distantPast
     private var smartInFlight = false
 
     func read() -> StorageInfo {
-        var totalRead = 0.0, totalWrite = 0.0
-        for p in IORegistry.properties(matching: "IOBlockStorageDriver") {
-            guard let s = p["Statistics"] as? [String: Any] else { continue }
-            totalRead += number(s["Bytes (Read)"]) ?? 0
-            totalWrite += number(s["Bytes (Write)"]) ?? 0
-        }
-        let now = Date()
         var info = StorageInfo()
-        if let lr = lastRead, let lw = lastWrite, let ld = lastDate {
-            let dt = max(now.timeIntervalSince(ld), 0.001)
-            info.readBytesPerSec = max(0, (totalRead - lr) / dt)
-            info.writeBytesPerSec = max(0, (totalWrite - lw) / dt)
+        var current: [UInt64: (read: Double, write: Double, at: ContinuousClock.Instant)] = [:]
+        var totalRead = 0.0, totalWrite = 0.0
+        let instant = ContinuousClock.now
+        for drive in IORegistry.entries(matching: "IOBlockStorageDriver") {
+            guard let s = drive.properties["Statistics"] as? [String: Any],
+                  let read = number(s["Bytes (Read)"]), let write = number(s["Bytes (Write)"]) else { continue }
+            totalRead += read
+            totalWrite += write
+            current[drive.id] = (read, write, instant)
+            // Differenced per drive, so one that was missing or just appeared contributes nothing for one poll.
+            if let before = last[drive.id], read >= before.read, write >= before.write {
+                let dt = max((instant - before.at) / .seconds(1), 0.001)
+                info.readBytesPerSec += (read - before.read) / dt
+                info.writeBytesPerSec += (write - before.write) / dt
+                info.ratesKnown = true
+            }
         }
-        lastRead = totalRead; lastWrite = totalWrite; lastDate = now
-        info.readSinceBootBytes = totalRead
-        info.writtenSinceBootBytes = totalWrite
+        last = current
+        if !current.isEmpty { sinceBoot = (totalRead, totalWrite) }
+        info.readSinceBootBytes = sinceBoot?.read
+        info.writtenSinceBootBytes = sinceBoot?.write
+        let now = Date()
 
         smartLock.lock()
         let due = now.timeIntervalSince(lastSmartCheck) > 600 && !smartInFlight

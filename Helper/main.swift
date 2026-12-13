@@ -3,100 +3,139 @@ import Security
 
 // Zephyr privileged helper.
 //
-// Runs as root under launchd (registered through SMAppService). It exposes exactly one capability —
-// writing SMC fan registers — and layers three independent safety nets on top:
-//   1. Only the Zephyr app (verified by code-signing requirement + executable path) may connect.
+// Runs as root under launchd (registered through SMAppService). It exposes two capabilities — writing SMC
+// fan registers, and switching system sleep off while the lid is closed — and layers independent safety nets on top:
+//   1. Only the Zephyr app may connect: same Team ID, or for ad-hoc builds the exact code hashes recorded at install.
 //   2. If the app disappears or stops sending updates, fans go back to automatic control.
 //   3. A hardware over-temperature failsafe that runs here, regardless of what the app asks for.
+//   4. A keep-awake hold expires unless renewed, and only a setting Zephyr made is ever undone (see SleepHold).
 
 setvbuf(stdout, nil, _IOLBF, 0)
 
-// MARK: - Fan driver
+// MARK: - Sleep hold
 
-final class FanDriver {
-    let smc: SMC
-    let limits: [FanLimits]
+/// Owns the system-wide `pmset disablesleep` setting on Zephyr's behalf. The setting survives restarts, so a
+/// marker file records that Zephyr made it: whatever happens, the next run can find and undo it. It runs on its
+/// own queue so a slow `pmset` can never stall the fan failsafe.
+final class SleepHold {
+    private let queue = DispatchQueue(label: "app.zephyr.helper.sleep")
+    private let marker = "/var/db/app.zephyr.Zephyr.keepawake"
+    private var held = false
+    private var owner: Int32?
+    private var externalDisplay = false
+    /// Monotonic, so changing the clock can't stretch the lease.
+    private var deadline = ContinuousClock.now
+    private var stopped = false
+    private var timer: DispatchSourceTimer?
 
-    init?() {
-        guard let smc = SMC() else { return nil }
-        self.smc = smc
-        self.limits = smc.fanLimits()
+    init() {
+        queue.sync {
+            guard let note = try? String(contentsOfFile: marker, encoding: .utf8) else { return }
+            held = true
+            externalDisplay = note == "external"
+            release(sleepIfLidClosed: true, reason: "left over from an earlier run")
+        }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 5, repeating: 5.0)
+        t.setEventHandler { [weak self] in
+            guard let self, self.held, ContinuousClock.now >= self.deadline else { return }
+            self.release(sleepIfLidClosed: true, reason: "the app stopped renewing it")
+        }
+        t.resume()
+        timer = t
     }
 
-    /// Puts a fan in forced mode and sets its target. Apple Silicon on recent macOS may need the
-    /// `Ftst` unlock key; Macs without it (such as M5 generation) accept `F%dmd` directly.
-    func setTarget(fan: FanLimits, rpm: Double) throws {
-        guard rpm.isFinite else { return }
-        let clamped = min(max(rpm, fan.minRPM), fan.maxRPM)
-        try ensureForced(fan: fan.index)
-        try smc.writeNumber("F\(fan.index)Tg", clamped)
+    func set(_ on: Bool, externalDisplay: Bool, sleepIfLidClosed: Bool, client: Int32, reply: @escaping (String?) -> Void) {
+        queue.async {
+            guard !self.stopped else { return reply(on ? "The helper is stopping" : nil) }
+            if self.held, let owner = self.owner, owner != client {
+                return reply(on ? "Another copy of Zephyr is keeping the Mac awake" : nil)
+            }
+            self.externalDisplay = externalDisplay
+            guard on else {
+                self.release(sleepIfLidClosed: sleepIfLidClosed, reason: "requested")
+                return reply(self.held ? "Couldn't turn sleep back on" : nil)
+            }
+            let error = self.hold()
+            if self.held { self.owner = client }
+            reply(error)
+        }
     }
 
-    /// Per-fan mode key: Apple Silicon `F%dmd`, newer Intel `F%dMd`; older Intel only has the `FS! ` bitmask.
-    private func modeKey(_ fan: Int) -> String? {
-        for key in ["F\(fan)md", "F\(fan)Md"] where smc.exists(key) { return key }
+    /// The owner's connection dropped. It may only be reconnecting, so give it a moment before letting the Mac sleep.
+    func clientGone(_ client: Int32) {
+        queue.async {
+            guard self.owner == client else { return }
+            self.owner = nil
+            self.deadline = min(self.deadline, ContinuousClock.now + .seconds(20))
+        }
+    }
+
+    func shutdown() {
+        queue.sync {
+            stopped = true
+            release(sleepIfLidClosed: true, reason: "helper stopping")
+        }
+    }
+
+    private func hold() -> String? {
+        deadline = ContinuousClock.now + .seconds(HelperConstants.keepAwakeTimeout)
+        // Without a known starting point Zephyr couldn't tell its own change from the user's.
+        guard let disabled = PowerRoot.bool("SleepDisabled") else { return "Couldn't read the current sleep setting" }
+        // Sleep was already off before Zephyr asked: that is the user's own setting, so never claim or undo it.
+        if !held, disabled { return nil }
+        // Written before the setting changes, and only rewritten when the kind of display changes.
+        let note = externalDisplay ? "external" : "builtin"
+        if (try? String(contentsOfFile: marker, encoding: .utf8)) != note {
+            do {
+                try note.write(toFile: marker, atomically: true, encoding: .utf8)
+            } catch {
+                return "Couldn't record the sleep setting, so it was left unchanged"
+            }
+        }
+        if held, disabled { return nil }
+        held = true
+        // Also re-applies it if something else switched it back off.
+        guard pmset(["-a", "disablesleep", "1"]) else {
+            release(sleepIfLidClosed: false, reason: "pmset failed")
+            return "macOS refused to disable sleep"
+        }
+        print("system sleep disabled for the app")
         return nil
     }
 
-    /// Sets or clears one fan's bit in the 16-bit `FS! ` mask without disturbing the others.
-    private func setMaskBit(fan: Int, on: Bool) throws {
-        let current = UInt16(smc.number("FS! ") ?? 0)
-        let bit = UInt16(1) << UInt16(fan)
-        let next = on ? (current | bit) : (current & ~bit)
-        try smc.write("FS! ", bytes: [UInt8(next >> 8), UInt8(next & 0xFF)])
-    }
-
-    private func ensureForced(fan: Int) throws {
-        guard let key = modeKey(fan) else { return try setMaskBit(fan: fan, on: true) }
-        if smc.number(key) == 1 { return }
-        do {
-            try smc.writeByte(key, 1)
-        } catch {
-            // Newer Apple Silicon firmware can require the Ftst unlock first. Bounded wait: this runs on the
-            // helper's safety queue, so it must never stall the failsafe for long.
-            guard smc.exists("Ftst") else { throw error }
-            try smc.writeByte("Ftst", 1)
-            var lastError: Error = error
-            for _ in 0..<6 {
-                Thread.sleep(forTimeInterval: 0.25)
-                do { try smc.writeByte(key, 1); return } catch { lastError = error }
-            }
-            throw lastError
+    private func release(sleepIfLidClosed: Bool, reason: String) {
+        guard held else { return }
+        guard pmset(["-a", "disablesleep", "0"]) else {
+            deadline = ContinuousClock.now // the timer retries
+            owner = nil
+            print("could not re-enable sleep (\(reason)); will retry")
+            return
+        }
+        held = false
+        owner = nil
+        try? FileManager.default.removeItem(atPath: marker)
+        print("system sleep re-enabled: \(reason)")
+        // Turning the setting off does not put an already-closed Mac to sleep, so ask for it.
+        if sleepIfLidClosed, !externalDisplay, PowerRoot.bool("AppleClamshellState") == true {
+            _ = pmset(["sleepnow"])
         }
     }
 
-    /// Returns one fan to automatic control.
-    func release(fan: Int) {
-        if let key = modeKey(fan) { try? smc.writeByte(key, 0) } else if smc.exists("FS! ") { try? setMaskBit(fan: fan, on: false) }
-    }
-
-    func restoreAutomatic() {
-        for fan in limits { release(fan: fan.index) }
-        if smc.exists("Ftst") { try? smc.writeByte("Ftst", 0) }
-    }
-
-    /// True if any fan is still forced, e.g. left behind by a helper that crashed or was killed mid-override.
-    func anyForced() -> Bool {
-        for fan in limits { if let key = modeKey(fan.index), smc.number(key) == 1 { return true } }
-        return smc.exists("FS! ") && (smc.number("FS! ") ?? 0) != 0
-    }
-
-    private var safetyKeys: [String] = []
-
-    /// Hottest core-class sensor. The key list is rebuilt whenever it is empty, so one failed enumeration
-    /// can never permanently disable the failsafe.
-    /// `nil` when no sensor could be read, so callers can tell "cool" from "blind".
-    func hottestCoreSensor() -> Double? {
-        if safetyKeys.isEmpty {
-            safetyKeys = smc.allKeys().filter { key in
-                ["Tp", "Tm", "Te", "Tg", "TH", "TC", "TG"].contains { key.hasPrefix($0) } && ["flt ", "sp78"].contains(smc.read(key)?.type ?? "")
-            }
+    private func pmset(_ arguments: [String]) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
+        guard (try? process.run()) != nil else { return false }
+        guard done.wait(timeout: .now() + 8) == .success else {
+            kill(process.processIdentifier, SIGKILL)
+            return false
         }
-        var hottest: Double?
-        for key in safetyKeys {
-            if let v = smc.number(key), v > 0, v > (hottest ?? 0), v < 150 { hottest = v }
-        }
-        return hottest
+        return process.terminationStatus == 0
     }
 }
 
@@ -104,80 +143,59 @@ final class FanDriver {
 
 final class HelperService: NSObject, NSXPCListenerDelegate, ZephyrHelperProtocol {
     private let queue = DispatchQueue(label: "app.zephyr.helper.state")
-    private let driver: FanDriver?
-    private var desired: [Double]?           // nil → automatic
-    private var lastContact = Date()
-    private var failsafe = false
-    private var lastMaxTemp = 0.0
+    private let fans: FanSupervisor?
     private var timer: DispatchSourceTimer?
-    private let appExecutablePath: String
-    private let requirement: String
-    /// Without a Team ID (ad-hoc build) the signing requirement alone is weak, so the app's path is pinned too.
-    /// A team-signed helper relies on the kernel-checked code-signing requirement, so the app can live anywhere.
-    private let pinsAppPath: Bool
-    private var activeConnections = Set<ObjectIdentifier>()
+    /// `nil` when this helper can't work out whom to trust, in which case it trusts no one.
+    private let requirement: String?
+    /// Open connections and the process behind each.
+    private var clients: [ObjectIdentifier: Int32] = [:]
+    private let sleepHold = SleepHold()
 
     override init() {
-        driver = FanDriver()
-        let me = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
-        // SMAppService installs keep the helper next to the app executable; the manual installer passes `--app`.
-        if let i = CommandLine.arguments.firstIndex(of: "--app"), i + 1 < CommandLine.arguments.count {
-            appExecutablePath = URL(fileURLWithPath: CommandLine.arguments[i + 1]).resolvingSymlinksInPath().path
-        } else {
-            appExecutablePath = me.deletingLastPathComponent().appendingPathComponent("Zephyr").path
-        }
+        fans = SMC().map { FanSupervisor(registers: $0) }
         requirement = HelperService.makeRequirement()
-        pinsAppPath = !requirement.contains("certificate leaf")
         super.init()
-        // If an earlier helper died mid-override the SMC still holds the forced fans, with nothing watching them.
-        if let driver, driver.anyForced() {
-            print("fans were left forced by an earlier run; returning them to macOS")
-            driver.restoreAutomatic()
-        }
+        if requirement == nil { print("can't establish which app to trust; refusing all connections") }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 1, repeating: 1.0)
-        t.setEventHandler { [weak self] in self?.tick() }
+        t.setEventHandler { [weak self] in self?.fans?.tick() }
         t.resume()
         timer = t
     }
 
-    /// Pins clients to this app: bundle identifier, plus the same Team ID as this helper when signed.
-    private static func makeRequirement() -> String {
-        var team: String?
+    /// Pins clients to this app. A team-signed helper requires the same Team ID. An ad-hoc one has no identity
+    /// to check, so it accepts only the exact builds whose code hashes the installer recorded (`--cdhash`).
+    private static func makeRequirement() -> String? {
         var code: SecCode?
-        if SecCodeCopySelf([], &code) == errSecSuccess, let code {
-            var staticCode: SecStaticCode?
-            if SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode {
-                var info: CFDictionary?
-                if SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-                   let dict = info as? [String: Any] {
-                    team = dict[kSecCodeInfoTeamIdentifier as String] as? String
-                }
-            }
-        }
+        var staticCode: SecStaticCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any] else { return nil }
         let id = "identifier \"\(HelperConstants.appBundleID)\""
-        if let team, !team.isEmpty {
+        if let team = dict[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty {
             return "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and \(id)"
         }
-        return id // ad-hoc local build; the executable-path check below still applies
+        let arguments = CommandLine.arguments
+        let hashes = arguments.indices.dropLast()
+            .filter { arguments[$0] == "--cdhash" }
+            .map { arguments[$0 + 1] }
+            .filter { $0.count == 40 && $0.allSatisfy(\.isHexDigit) }
+        guard !hashes.isEmpty else { return nil }
+        return id + " and (" + hashes.map { "cdhash H\"\($0)\"" }.joined(separator: " or ") + ")"
     }
 
     // MARK: NSXPCListenerDelegate
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-        var buffer = [CChar](repeating: 0, count: 4096)
-        let n = proc_pidpath(connection.processIdentifier, &buffer, UInt32(buffer.count))
-        let callerPath = n > 0 ? String(cString: buffer) : ""
-        let resolved = URL(fileURLWithPath: callerPath).resolvingSymlinksInPath().path
-        guard !pinsAppPath || resolved == appExecutablePath else {
-            print("rejected connection from \(callerPath)")
-            return false
-        }
+        guard let requirement else { return false }
         connection.setCodeSigningRequirement(requirement)
         connection.exportedInterface = NSXPCInterface(with: ZephyrHelperProtocol.self)
         connection.exportedObject = self
         let id = ObjectIdentifier(connection)
-        queue.async { self.activeConnections.insert(id) }
+        let pid = connection.processIdentifier
+        queue.async { self.clients[id] = pid }
         connection.invalidationHandler = { [weak self] in self?.clientDisconnected(id) }
         connection.interruptionHandler = { [weak self] in self?.clientDisconnected(id) }
         connection.resume()
@@ -187,136 +205,50 @@ final class HelperService: NSObject, NSXPCListenerDelegate, ZephyrHelperProtocol
     private func clientDisconnected(_ id: ObjectIdentifier) {
         queue.async {
             // Interruption and invalidation can both fire for one connection; only the first counts.
-            guard self.activeConnections.remove(id) != nil else { return }
-            if self.activeConnections.isEmpty { self.releaseToSystem(reason: "client disconnected") }
+            guard let pid = self.clients.removeValue(forKey: id), !self.clients.values.contains(pid) else { return }
+            self.fans?.clientGone(pid)
+            self.sleepHold.clientGone(pid)
         }
     }
 
-    // MARK: Safety loop (runs on `queue`)
-
-    private func tick() {
-        guard let driver else { return }
-        // Idle (Automatic, no latched failsafe): macOS owns thermals and there is nothing to guard, so skip the sweep.
-        guard desired != nil || failsafe else { return }
-        guard let hot = driver.hottestCoreSensor() else {
-            // Without a temperature we can neither guard an override nor tell when a latched failsafe has cooled.
-            // Holding the fans blind is the unsafe choice, so hand them back to macOS.
-            print("temperature sensors unreadable; returning fans to macOS")
-            failsafe = false
-            desired = nil
-            driver.restoreAutomatic()
-            return
-        }
-        lastMaxTemp = hot
-        // In Automatic macOS owns thermal management. If the failsafe was latched when the override ended,
-        // keep the fans at maximum until the system has cooled, then hand control back.
-        if desired == nil {
-            guard failsafe else { return }
-            if hot < HelperConstants.criticalRelease {
-                failsafe = false
-                print("failsafe released at \(hot)°C; restoring automatic control")
-                driver.restoreAutomatic()
-            } else {
-                for fan in driver.limits { try? driver.setTarget(fan: fan, rpm: fan.maxRPM) }
-            }
-            return
-        }
-        if hot >= HelperConstants.criticalTemperature, !failsafe {
-            failsafe = true
-            print("FAILSAFE: \(hot)°C — forcing fans to maximum")
-        } else if failsafe, hot < HelperConstants.criticalRelease {
-            failsafe = false
-            print("failsafe released at \(hot)°C")
-            if let desired { for fan in driver.limits where fan.index < desired.count && desired[fan.index] >= 0 { try? driver.setTarget(fan: fan, rpm: desired[fan.index]) } }
-        }
-        if failsafe {
-            for fan in driver.limits { try? driver.setTarget(fan: fan, rpm: fan.maxRPM) }
-            return
-        }
-        if desired != nil, Date().timeIntervalSince(lastContact) > HelperConstants.clientTimeout {
-            releaseToSystem(reason: "client heartbeat timeout")
-        }
-    }
-
-    private func releaseToSystem(reason: String) {
-        guard desired != nil else { return }
-        print("restoring automatic fan control: \(reason)")
-        desired = nil
-        if !failsafe { driver?.restoreAutomatic() }
-    }
+    /// The process making the current XPC call. Only meaningful before hopping to another queue.
+    private var caller: Int32 { NSXPCConnection.current()?.processIdentifier ?? 0 }
 
     // MARK: ZephyrHelperProtocol
 
     func version(reply: @escaping (String) -> Void) { reply(HelperConstants.helperVersion) }
 
     func setFanTargets(_ rpms: [NSNumber], reply: @escaping (String?) -> Void) {
+        let client = caller
         queue.async {
-            guard let driver = self.driver else { return reply("SMC unavailable") }
-            self.lastContact = Date()
-            let values = rpms.map { $0.doubleValue }
-            guard values.allSatisfy({ $0.isFinite }) else { return reply("Invalid fan target") }
-            if values.allSatisfy({ $0 < 0 }) {
-                self.releaseToSystem(reason: "requested")
-                return reply(nil)
-            }
-            // Refuse to hold an override we cannot watch: with no readable temperature the 95 °C failsafe would be blind.
-            guard let hot = driver.hottestCoreSensor() else {
-                self.failsafe = false
-                self.desired = nil
-                driver.restoreAutomatic()
-                return reply("Temperature sensors unreadable, so the fans were left to macOS")
-            }
-            self.lastMaxTemp = hot
-            if self.failsafe { self.desired = values; return reply(nil) }
-            var firstError: String?
-            var wroteAny = false
-            for fan in driver.limits where fan.index < values.count {
-                let rpm = values[fan.index]
-                do {
-                    if rpm < 0 {
-                        driver.release(fan: fan.index)
-                        wroteAny = true
-                    } else {
-                        try driver.setTarget(fan: fan, rpm: rpm)
-                        wroteAny = true
-                    }
-                } catch {
-                    firstError = firstError ?? "\(error)"
-                }
-            }
-            if !wroteAny, firstError != nil {
-                // Nothing took effect, but a fan may have been forced before its target write failed: clear it
-                // rather than leave it forced and unguarded.
-                driver.restoreAutomatic()
-                self.desired = nil
-                return reply(firstError)
-            }
-            self.desired = values
-            reply(firstError)
+            guard let fans = self.fans else { return reply("SMC unavailable") }
+            reply(fans.apply(rpms.map(\.doubleValue), client: client))
         }
     }
 
     func restoreAutomatic(reply: @escaping (String?) -> Void) {
-        queue.async {
-            self.lastContact = Date()
-            self.releaseToSystem(reason: "requested")
-            reply(nil)
-        }
+        let client = caller
+        queue.async { reply(self.fans?.release(client: client)) }
     }
 
     func status(reply: @escaping ([String: NSNumber]) -> Void) {
         queue.async {
-            reply(["override": NSNumber(value: self.desired != nil),
-                   "failsafe": NSNumber(value: self.failsafe),
-                   "maxTemp": NSNumber(value: self.lastMaxTemp)])
+            reply(["override": NSNumber(value: self.fans?.desired != nil),
+                   "failsafe": NSNumber(value: self.fans?.failsafe ?? false),
+                   "maxTemp": NSNumber(value: self.fans?.lastMaxTemp ?? 0),
+                   "releasePending": NSNumber(value: self.fans?.hasUnconfirmedRelease ?? false)])
         }
     }
 
+    func setKeepAwake(_ on: Bool, externalDisplay: Bool, sleepIfLidClosed: Bool, reply: @escaping (String?) -> Void) {
+        sleepHold.set(on, externalDisplay: externalDisplay, sleepIfLidClosed: sleepIfLidClosed, client: caller, reply: reply)
+    }
+
+    /// Order matters: nothing may write after the final fan release.
     func shutdown() {
-        queue.sync {
-            desired = nil
-            driver?.restoreAutomatic()
-        }
+        timer?.cancel()
+        sleepHold.shutdown()
+        queue.sync { fans?.shutdown() }
     }
 }
 

@@ -32,9 +32,14 @@
 		8104A4CB2E2AB8B39A2D41A0 /* SMC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68CB4C43E528FC1D91FF4790 /* SMC.swift */; };
 		8382262F13654B0E22F1D6DD /* FanPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6215CD0A4A00920714EA738A /* FanPolicy.swift */; };
 		84238C2177F31750F144C13A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 78B6369FE138D012BBAC635D /* Assets.xcassets */; };
+		84557E5FC5D1C936049DDC75 /* PowerRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E8AA3569CE185952F148BF6 /* PowerRoot.swift */; };
+		856E7373A68B36E20A7DFBFD /* FanSupervisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D423835EFF048B0A8B9FDE4 /* FanSupervisor.swift */; };
+		88F63D71FA15528D22C4F682 /* PowerRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E8AA3569CE185952F148BF6 /* PowerRoot.swift */; };
 		8CF44C47C2DC2CAB2169759D /* QuotaRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6547E613AA748A4D8CEEEF81 /* QuotaRecorder.swift */; };
 		95F0F7D7DB40B78972032D40 /* CodexQuotaClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76F8BF31ECD7CECDE6185EC3 /* CodexQuotaClient.swift */; };
 		9711ABC1F1ACB41FA7C85E59 /* SMCSensors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 727B1C0409719A3D79AFF633 /* SMCSensors.swift */; };
+		9736055E3A35603B2CB2C38C /* LidScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 028D085AAAB09E649D921D5C /* LidScreen.swift */; };
+		9D037AA4C4713F06C17E0FEC /* FanSupervisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D423835EFF048B0A8B9FDE4 /* FanSupervisor.swift */; };
 		9F066813F1CF943EE65C80BA /* app.zephyr.Zephyr.helper.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = F4E64DA17A27C40ED63815F7 /* app.zephyr.Zephyr.helper.plist */; };
 		A1BB94A6A0DA112B31374148 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E5AE27B925559AA4920C6A6 /* Models.swift */; };
 		B220F6EA82CF472A46CF131A /* HelperClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D48ABFA10FEC6E6B1172FF46 /* HelperClient.swift */; };
@@ -45,10 +50,13 @@
 		C65CCA8E6E039DEF471AD0ED /* ProcessSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ADD7F6BD102D6C4EF3CBB07 /* ProcessSupport.swift */; };
 		CA712023BC979F46268C624E /* ZephyrUsage in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = AC14B31577FF4F03638D69EB /* ZephyrUsage */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		CFBCB905E6074EE5639EA406 /* IORegistrySensors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 835A03A9FD36D9C79915C2EF /* IORegistrySensors.swift */; };
+		D160FDD85E646DC5CDC1CAB5 /* AwakePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26E3BB551B1C2E64F2D1A689 /* AwakePolicy.swift */; };
+		D47B8F1397608FECCFF11802 /* RuleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF11B610F2EFE293B7146D3A /* RuleTests.swift */; };
 		DBD2EF807DB3684CD877635B /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4F405CC1DA03EA7B90E2F51 /* main.swift */; };
 		DBF56980FE87D263A3F8E885 /* GeminiQuotaClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A272F7E35DCF7698A2A4791 /* GeminiQuotaClient.swift */; };
 		DD79B70EFAD3DCFCB6812F0D /* FanController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 313CD3CB637F8F9F4668CF82 /* FanController.swift */; };
 		E7F6BBD450B580C732E65CD8 /* HelperProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9DC0144A723F63DD5879EB6 /* HelperProtocol.swift */; };
+		E940C9E5A5A584E0134612C5 /* LidAwakeController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A860038E647297491EA8C652 /* LidAwakeController.swift */; };
 		EB8D8B9E3696B4410724E481 /* CurveEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB223CDD5FC1D8F6788D3B00 /* CurveEditor.swift */; };
 		EC496F915513BB370BAB380A /* LidMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D64014CE98672D021F3AD7B5 /* LidMonitor.swift */; };
 		EFEF29ECD607E9B1D52F478D /* MenuBarViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFAA0FA2ECD57246454E939B /* MenuBarViews.swift */; };
@@ -99,6 +107,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		028D085AAAB09E649D921D5C /* LidScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LidScreen.swift; sourceTree = "<group>"; };
 		02BBA7552C00FC552380735D /* MenuBarPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPages.swift; sourceTree = "<group>"; };
 		0336B10E85CC165AC34AE4A6 /* Zephyr.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Zephyr.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		063717F70E7A4DB1D41C7997 /* CodexSessionLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexSessionLog.swift; sourceTree = "<group>"; };
@@ -106,17 +115,20 @@
 		14ECF8A7C187E6ECF72836EA /* TelemetryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetryStore.swift; sourceTree = "<group>"; };
 		1A272F7E35DCF7698A2A4791 /* GeminiQuotaClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeminiQuotaClient.swift; sourceTree = "<group>"; };
 		24E4F313DF431A3CE7F98E3B /* MemoryReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryReader.swift; sourceTree = "<group>"; };
+		26E3BB551B1C2E64F2D1A689 /* AwakePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AwakePolicy.swift; sourceTree = "<group>"; };
 		2AF1CC380A49C6103DC524A4 /* AIUsageViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIUsageViews.swift; sourceTree = "<group>"; };
 		2E5AE27B925559AA4920C6A6 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		313CD3CB637F8F9F4668CF82 /* FanController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FanController.swift; sourceTree = "<group>"; };
 		39822D3DF0876A3C01FD0EF7 /* MemoryPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryPage.swift; sourceTree = "<group>"; };
 		486AC21673F513FC1D3CE951 /* ModeControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeControls.swift; sourceTree = "<group>"; };
+		4D423835EFF048B0A8B9FDE4 /* FanSupervisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FanSupervisor.swift; sourceTree = "<group>"; };
 		4D81AEB08E3172A7DC6D7192 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		5165A0B62861E87763771816 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
 		54AB537717AB2A62080529CB /* AppPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPresence.swift; sourceTree = "<group>"; };
 		55BC30818F2C7628026F88DC /* ClaudeStatusLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStatusLine.swift; sourceTree = "<group>"; };
 		5ADD7F6BD102D6C4EF3CBB07 /* ProcessSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessSupport.swift; sourceTree = "<group>"; };
 		5E5F57AA891802A09A43AE61 /* SensorHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorHub.swift; sourceTree = "<group>"; };
+		5E8AA3569CE185952F148BF6 /* PowerRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerRoot.swift; sourceTree = "<group>"; };
 		6215CD0A4A00920714EA738A /* FanPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FanPolicy.swift; sourceTree = "<group>"; };
 		6547E613AA748A4D8CEEEF81 /* QuotaRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaRecorder.swift; sourceTree = "<group>"; };
 		665261408AA53019D5A6837A /* IOReportEnergy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOReportEnergy.swift; sourceTree = "<group>"; };
@@ -134,9 +146,11 @@
 		8C6A47C9B181E1C27B2ED4B9 /* HIDTemperatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HIDTemperatures.swift; sourceTree = "<group>"; };
 		A13FEC14550790F41D17623B /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		A4F405CC1DA03EA7B90E2F51 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		A860038E647297491EA8C652 /* LidAwakeController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LidAwakeController.swift; sourceTree = "<group>"; };
 		AB223CDD5FC1D8F6788D3B00 /* CurveEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurveEditor.swift; sourceTree = "<group>"; };
 		AC14B31577FF4F03638D69EB /* ZephyrUsage */ = {isa = PBXFileReference; includeInIndex = 0; path = ZephyrUsage; sourceTree = BUILT_PRODUCTS_DIR; };
 		B6EA2886F1F3180759655CAA /* NetworkReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkReader.swift; sourceTree = "<group>"; };
+		BF11B610F2EFE293B7146D3A /* RuleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuleTests.swift; sourceTree = "<group>"; };
 		D48ABFA10FEC6E6B1172FF46 /* HelperClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperClient.swift; sourceTree = "<group>"; };
 		D62563190EBF638ECDFEB965 /* ZephyrApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZephyrApp.swift; sourceTree = "<group>"; };
 		D64014CE98672D021F3AD7B5 /* LidMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LidMonitor.swift; sourceTree = "<group>"; };
@@ -154,6 +168,7 @@
 			children = (
 				78B6369FE138D012BBAC635D /* Assets.xcassets */,
 				79ABC919DF842E7424A3F4D4 /* Info.plist */,
+				BF11B610F2EFE293B7146D3A /* RuleTests.swift */,
 				5165A0B62861E87763771816 /* SelfTest.swift */,
 				08FF341A1B38E31AE32CC145 /* Zephyr.entitlements */,
 				D62563190EBF638ECDFEB965 /* ZephyrApp.swift */,
@@ -198,7 +213,9 @@
 		6DD3E390B3CA2B3936487AF7 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				4D423835EFF048B0A8B9FDE4 /* FanSupervisor.swift */,
 				E9DC0144A723F63DD5879EB6 /* HelperProtocol.swift */,
+				5E8AA3569CE185952F148BF6 /* PowerRoot.swift */,
 				6547E613AA748A4D8CEEEF81 /* QuotaRecorder.swift */,
 				68CB4C43E528FC1D91FF4790 /* SMC.swift */,
 			);
@@ -209,6 +226,7 @@
 			isa = PBXGroup;
 			children = (
 				54AB537717AB2A62080529CB /* AppPresence.swift */,
+				028D085AAAB09E649D921D5C /* LidScreen.swift */,
 				02BBA7552C00FC552380735D /* MenuBarPages.swift */,
 				5ADD7F6BD102D6C4EF3CBB07 /* ProcessSupport.swift */,
 				71A5985749BDDA01BF6F3EE0 /* SystemServices.swift */,
@@ -229,9 +247,11 @@
 		B1412185970E16D152F045B2 /* Control */ = {
 			isa = PBXGroup;
 			children = (
+				26E3BB551B1C2E64F2D1A689 /* AwakePolicy.swift */,
 				313CD3CB637F8F9F4668CF82 /* FanController.swift */,
 				6215CD0A4A00920714EA738A /* FanPolicy.swift */,
 				D48ABFA10FEC6E6B1172FF46 /* HelperClient.swift */,
+				A860038E647297491EA8C652 /* LidAwakeController.swift */,
 			);
 			path = Control;
 			sourceTree = "<group>";
@@ -412,6 +432,7 @@
 				397A5EE156AC39AC6A7107D7 /* AIUsageStore.swift in Sources */,
 				39E251D31CF8EF6C1FE3797C /* AIUsageViews.swift in Sources */,
 				74CDDFED8655A81E868E4FB9 /* AppPresence.swift in Sources */,
+				D160FDD85E646DC5CDC1CAB5 /* AwakePolicy.swift in Sources */,
 				72E649EBEED5EFDB0CE97B3A /* ClaudeStatusLine.swift in Sources */,
 				95F0F7D7DB40B78972032D40 /* CodexQuotaClient.swift in Sources */,
 				77B4C5F0EB550EB8106A6758 /* CodexSessionLog.swift in Sources */,
@@ -420,13 +441,16 @@
 				13A194BC767BCD7BD06F4E68 /* DashboardView.swift in Sources */,
 				DD79B70EFAD3DCFCB6812F0D /* FanController.swift in Sources */,
 				8382262F13654B0E22F1D6DD /* FanPolicy.swift in Sources */,
+				856E7373A68B36E20A7DFBFD /* FanSupervisor.swift in Sources */,
 				DBF56980FE87D263A3F8E885 /* GeminiQuotaClient.swift in Sources */,
 				FBC418499F723E4F99FA2FD0 /* HIDTemperatures.swift in Sources */,
 				B220F6EA82CF472A46CF131A /* HelperClient.swift in Sources */,
 				E7F6BBD450B580C732E65CD8 /* HelperProtocol.swift in Sources */,
 				CFBCB905E6074EE5639EA406 /* IORegistrySensors.swift in Sources */,
 				4BABB8EA8D3606AB80164743 /* IOReportEnergy.swift in Sources */,
+				E940C9E5A5A584E0134612C5 /* LidAwakeController.swift in Sources */,
 				EC496F915513BB370BAB380A /* LidMonitor.swift in Sources */,
+				9736055E3A35603B2CB2C38C /* LidScreen.swift in Sources */,
 				1419638997D6610FB1EF29B1 /* MemoryAdvisor.swift in Sources */,
 				B5FD26434C22B7B3ECEBC710 /* MemoryPage.swift in Sources */,
 				C0962A019392EF8F98095F07 /* MemoryReader.swift in Sources */,
@@ -436,8 +460,10 @@
 				A1BB94A6A0DA112B31374148 /* Models.swift in Sources */,
 				FC7F0D340CCFC5E4ECFF8B34 /* NetworkPage.swift in Sources */,
 				136C98EE575C764040E7C996 /* NetworkReader.swift in Sources */,
+				84557E5FC5D1C936049DDC75 /* PowerRoot.swift in Sources */,
 				C65CCA8E6E039DEF471AD0ED /* ProcessSupport.swift in Sources */,
 				3B313F67985E5D418EB47AE9 /* QuotaRecorder.swift in Sources */,
+				D47B8F1397608FECCFF11802 /* RuleTests.swift in Sources */,
 				8104A4CB2E2AB8B39A2D41A0 /* SMC.swift in Sources */,
 				9711ABC1F1ACB41FA7C85E59 /* SMCSensors.swift in Sources */,
 				3F1FF2554976BF9DC91BF19E /* SelfTest.swift in Sources */,
@@ -462,7 +488,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9D037AA4C4713F06C17E0FEC /* FanSupervisor.swift in Sources */,
 				1521DE318CA0B767F09CCF5A /* HelperProtocol.swift in Sources */,
+				88F63D71FA15528D22C4F682 /* PowerRoot.swift in Sources */,
 				8CF44C47C2DC2CAB2169759D /* QuotaRecorder.swift in Sources */,
 				1C9535DAFC16D1BA4F789292 /* SMC.swift in Sources */,
 				340FF0D4FDADF7C3FF23AEDE /* main.swift in Sources */,

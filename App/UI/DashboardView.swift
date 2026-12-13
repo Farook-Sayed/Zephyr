@@ -27,6 +27,7 @@ struct DashboardView: View {
     @Environment(TelemetryStore.self) private var store
     @Environment(\.dismissWindow) private var dismissWindow
     @AppStorage("dashboardSection") private var stored = DashboardSection.overview.rawValue
+    @State private var countedAsVisible = false
     private var selection: Binding<DashboardSection?> {
         Binding(get: { DashboardSection(rawValue: stored) }, set: { if let v = $0 { stored = v.rawValue } })
     }
@@ -82,11 +83,12 @@ struct DashboardView: View {
                 return
             }
             AppPresence.dashboardRequested = false
+            countedAsVisible = true
             store.surface(visible: true)
             AppPresence.showInDock()
         }
         .onDisappear {
-            store.surface(visible: false)
+            if countedAsVisible { store.surface(visible: false); countedAsVisible = false }
             AppPresence.hideIfNoWindows()
         }
     }
@@ -100,6 +102,8 @@ struct OverviewPage: View {
 
     var body: some View {
         let s = store.snapshot
+        // A laptop keeps its battery tile through a missed reading; a desktop never gets one.
+        let portable = LidMonitor.hasLid || s.battery.present
         VStack(alignment: .leading, spacing: 16) {
             Card("Fan Control", symbol: "fan", accessory: AnyView(Text(store.controller.statusLine).font(.caption).foregroundStyle(.secondary))) {
                 ModePicker(modes: FanMode.allCases, columns: 5)
@@ -112,9 +116,9 @@ struct OverviewPage: View {
                 MetricTile(title: "GPU", symbol: "display", value: Fmt.temp(s.gpuTemp).replacingOccurrences(of: "°", with: ""), unit: "°C",
                            caption: "Utilization \(Fmt.percent(s.gpu.utilization))", tint: TempColor.color(s.gpuTemp), series: store.series(.gpuTemp))
                 MetricTile(title: "Fans", symbol: "fan", value: Fmt.rpm(s.averageFanRPM), unit: "rpm",
-                           caption: s.fans.isEmpty ? nil : "\(Fmt.percent(s.averageFanPercent)) of maximum", tint: .blue, series: store.series(.fan0))
+                           caption: s.fans.isEmpty ? nil : "\(Fmt.percent(s.averageFanPercent)) of maximum", tint: .blue, series: store.series(.fanAverage))
                 MetricTile(title: "System Power", symbol: "bolt.fill", value: Fmt.watts(s.power.systemW), unit: "W",
-                           caption: s.adapter.connected ? "Adapter \(Fmt.watts(s.power.dcInW, digits: 0)) W in" : "On battery", tint: .yellow, series: store.series(.systemW))
+                           caption: s.adapter.connected ? "Adapter \(Fmt.watts(s.power.dcInW, digits: 0)) W in" : (s.battery.present ? "On battery" : nil), tint: .yellow, series: store.series(.systemW))
                 MetricTile(title: "Memory", symbol: "memorychip", value: String(format: "%.0f", s.memory.usedFraction * 100), unit: "%",
                            caption: "\(Fmt.gbString(s.memory.usedBytes)) of \(Fmt.gbString(s.memory.totalBytes)) · \(s.memory.pressureTitle) pressure", tint: s.memory.pressure.color, series: store.series(.memUsed))
                 let net = Fmt.rate(s.network.downBytesPerSec)
@@ -125,10 +129,12 @@ struct OverviewPage: View {
                            caption: "SMART \(s.storage.smartStatus ?? "—")", tint: TempColor.color(s.ssdTemp), series: store.series(.ssdTemp))
                 let r = Fmt.rate(s.storage.readBytesPerSec + s.storage.writeBytesPerSec)
                 MetricTile(title: "Disk Activity", symbol: "arrow.up.arrow.down", value: r.value, unit: r.unit,
-                           caption: "Read \(Fmt.rate(s.storage.readBytesPerSec).value) · Write \(Fmt.rate(s.storage.writeBytesPerSec).value) \(Fmt.rate(s.storage.writeBytesPerSec).unit)",
-                           tint: .teal, series: store.series(.diskRead))
-                MetricTile(title: "Battery", symbol: s.adapter.isCharging ? "battery.100.bolt" : "battery.75", value: String(format: "%.0f", s.battery.percent), unit: "%",
-                           caption: s.adapter.isCharging ? "Charging at \(Fmt.watts(s.power.batteryW)) W" : (s.adapter.connected ? "Plugged in" : "Discharging"), tint: .green, series: store.series(.batteryW))
+                           caption: "Read \(Fmt.rate(s.storage.readBytesPerSec).value) \(Fmt.rate(s.storage.readBytesPerSec).unit) · Write \(Fmt.rate(s.storage.writeBytesPerSec).value) \(Fmt.rate(s.storage.writeBytesPerSec).unit)",
+                           tint: .teal, series: store.series(.diskTotal))
+                if portable {
+                    MetricTile(title: "Battery", symbol: s.adapter.isCharging ? "battery.100.bolt" : "battery.75", value: s.battery.present ? String(format: "%.0f", s.battery.percent) : "—", unit: "%",
+                               caption: !s.battery.present ? "No battery reading" : (s.adapter.isCharging ? "Charging at \(Fmt.watts(s.power.batteryW)) W" : (s.adapter.connected ? "Plugged in" : "Discharging")), tint: .green, series: store.series(.batteryPercent))
+                }
             }
         }
     }
@@ -259,9 +265,14 @@ struct PowerPage: View {
         let s = store.snapshot
         VStack(alignment: .leading, spacing: 16) {
             LazyVGrid(columns: columns, spacing: 16) {
-                adapterCard(s)
+                let portable = LidMonitor.hasLid || s.battery.present
+                if portable { adapterCard(s) }
                 systemPowerCard(s)
-                batteryCard(s)
+                if s.battery.present {
+                    batteryCard(s)
+                } else if portable {
+                    Card("Battery Health", symbol: "battery.100") { Text("No battery reading right now.").foregroundStyle(.secondary) }
+                }
             }
             Card("Power History", symbol: "chart.xyaxis.line") {
                 TimeSeriesChart(series: [
@@ -295,7 +306,8 @@ struct PowerPage: View {
     }
 
     private func systemPowerCard(_ s: Snapshot) -> some View {
-        let total = max(s.power.systemW ?? 0, 0.1)
+        // No total, no proportions: a stand-in would make any component look like all of it.
+        let total = s.power.systemW ?? 0
         let rows: [(String, Double?, Color)] = [
             ("CPU", s.power.cpuW, .blue),
             ("GPU", s.power.gpuW, .pink),
@@ -311,7 +323,7 @@ struct PowerPage: View {
             ForEach(rows.filter { ($0.1 ?? 0) > 0.005 }, id: \.0) { row in
                 VStack(spacing: 4) {
                     StatRow(label: row.0, value: Fmt.watts(row.1, digits: 2), unit: "W")
-                    LinearGauge(value: (row.1 ?? 0) / total, tint: row.2)
+                    if total > 0 { LinearGauge(value: (row.1 ?? 0) / total, tint: row.2) }
                 }
             }
             StatRow(label: "SoC package", value: Fmt.watts(s.power.packageW), unit: "W")
@@ -333,7 +345,7 @@ struct PowerPage: View {
             StatRow(label: "Full charge", value: Fmt.rpm(b.fullChargeMAh), unit: "mAh")
             StatRow(label: "Design capacity", value: Fmt.rpm(b.designMAh), unit: "mAh")
             StatRow(label: "Cycle count", value: b.cycleCount.map(String.init) ?? "—")
-            StatRow(label: "Condition", value: b.condition)
+            StatRow(label: "Capacity estimate", value: b.condition)
             StatRow(label: "Temperature", value: Fmt.temp1(s.batteryTemp))
             StatRow(label: "Pack voltage", value: b.voltage.map { String(format: "%.2f", $0) } ?? "—", unit: "V")
         }

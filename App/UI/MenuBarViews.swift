@@ -71,6 +71,11 @@ struct MenuBarContent: View {
                 Text(c.statusLine).font(.caption).foregroundStyle(.secondary)
             }
 
+            if let awake = store.lidAwake.statusLine {
+                Label(awake, systemImage: store.lidAwake.holding ? "cup.and.saucer.fill" : "cup.and.saucer")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             if c.mode == .manual, c.helperState.isReady { ManualControls(compact: true).transition(.opacity.combined(with: .move(edge: .top))) }
             HelperBanner()
 

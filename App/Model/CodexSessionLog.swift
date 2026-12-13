@@ -9,6 +9,8 @@ final class CodexSessionLog: @unchecked Sendable {
     private let lock = NSLock()
     private var signature = ""
     private var cached: AIQuotaReading?
+    private var older: [URL] = []
+    private var lastFullScan: ContinuousClock.Instant?
 
     init(root: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions", isDirectory: true)) {
         self.root = root
@@ -16,27 +18,42 @@ final class CodexSessionLog: @unchecked Sendable {
 
     /// Most recent reading, or nil when Codex has no session logs with limits. Cheap when nothing changed.
     func latest() -> AIQuotaReading? {
-        let files = recentFiles(limit: 4)
-        guard let newest = files.first else { return nil }
-        let sig = "\(newest.url.path)|\(newest.date.timeIntervalSince1970)|\(newest.size)"
         lock.lock()
-        if sig == signature { defer { lock.unlock() }; return cached }
-        lock.unlock()
-
-        var reading: AIQuotaReading?
-        for file in files {
-            if let r = Self.readTail(of: file.url, fallback: file.date) { reading = r; break }
+        defer { lock.unlock() }
+        var files = recentFiles(limit: 4)
+        // A resumed conversation keeps writing to the file of the day it began, so look through every day now and then.
+        let now = ContinuousClock.now
+        if lastFullScan.map({ now - $0 > .seconds(300) }) ?? true {
+            lastFullScan = now
+            older = recentFiles(limit: 4, days: .max).map(\.url)
         }
-        lock.lock(); signature = sig; cached = reading; lock.unlock()
-        return reading
+        for url in older where !files.contains(where: { $0.url == url }) {
+            if let file = Self.logFile(url) { files.append(file) }
+        }
+        guard !files.isEmpty else { return nil }
+        let sig = files.map { "\($0.url.path)|\($0.date.timeIntervalSince1970)|\($0.size)" }.sorted().joined(separator: "\n")
+        if sig == signature { return cached }
+        signature = sig
+        // By the time of the event, not of the file: a recently touched log can hold an old quota.
+        cached = files.compactMap { Self.readTail(of: $0.url, fallback: $0.date) }.max { $0.reportedAt < $1.reportedAt }
+        return cached
     }
 
     // MARK: Files
 
     private struct LogFile { let url: URL; let date: Date; let size: Int }
 
-    /// Newest rollout files. Directories are date-named, so only the latest two non-empty days are listed.
-    private func recentFiles(limit: Int) -> [LogFile] {
+    private static func logFile(_ url: URL) -> LogFile? {
+        var url = url
+        url.removeAllCachedResourceValues()
+        guard url.lastPathComponent.hasPrefix("rollout-"), url.pathExtension == "jsonl",
+              let v = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+              let date = v.contentModificationDate else { return nil }
+        return LogFile(url: url, date: date, size: v.fileSize ?? 0)
+    }
+
+    /// Most recently written rollout files among the latest `days` non-empty date-named directories.
+    private func recentFiles(limit: Int, days: Int = 2) -> [LogFile] {
         let fm = FileManager.default
         func children(_ url: URL, keys: [URLResourceKey] = []) -> [URL] {
             ((try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: .skipsHiddenFiles)) ?? [])
@@ -47,14 +64,9 @@ final class CodexSessionLog: @unchecked Sendable {
         outer: for year in children(root) {
             for month in children(year) {
                 for day in children(month) {
-                    let found = children(day, keys: [.contentModificationDateKey, .fileSizeKey]).compactMap { url -> LogFile? in
-                        guard url.lastPathComponent.hasPrefix("rollout-"), url.pathExtension == "jsonl",
-                              let v = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
-                              let date = v.contentModificationDate else { return nil }
-                        return LogFile(url: url, date: date, size: v.fileSize ?? 0)
-                    }
+                    let found = children(day, keys: [.contentModificationDateKey, .fileSizeKey]).compactMap(Self.logFile)
                     if !found.isEmpty { files += found; daysWithFiles += 1 }
-                    if daysWithFiles >= 2 { break outer }
+                    if daysWithFiles >= days { break outer }
                 }
             }
         }

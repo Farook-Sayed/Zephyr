@@ -12,9 +12,7 @@ cd "$(dirname "$0")/.."
 : "${TEAM_ID:?Set TEAM_ID to your Apple developer Team ID}"
 : "${SIGN_IDENTITY:?Set SIGN_IDENTITY to your Developer ID Application certificate name}"
 PROFILE="${NOTARY_PROFILE:-zephyr-notary}"
-VERSION=$(grep -E '^\s+MARKETING_VERSION' project.yml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
 APP="build/Build/Products/Release/Zephyr.app"
-DMG="dist/Zephyr-$VERSION.dmg"
 
 command -v xcodegen >/dev/null && xcodegen generate >/dev/null
 rm -rf build dist; mkdir -p dist
@@ -23,6 +21,14 @@ xcodebuild -project Zephyr.xcodeproj -scheme Zephyr -configuration Release -deri
   -destination 'generic/platform=macOS' CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$SIGN_IDENTITY" \
   DEVELOPMENT_TEAM="$TEAM_ID" build | grep -E "error:|\*\* BUILD" || [ "${PIPESTATUS[0]}" -eq 0 ]
 codesign --verify --deep --strict "$APP"
+for BINARY in Zephyr ZephyrHelper ZephyrUsage; do
+  lipo "$APP/Contents/MacOS/$BINARY" -verify_arch arm64 x86_64 || { echo "$BINARY is not universal" >&2; exit 1; }
+  TEAM=$(codesign -dv "$APP/Contents/MacOS/$BINARY" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  [ "$TEAM" = "$TEAM_ID" ] || { echo "$BINARY is not signed by team $TEAM_ID" >&2; exit 1; }
+done
+# Named after what was built, not after project.yml, which may not have been regenerated.
+VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+DMG="dist/Zephyr-$VERSION.dmg"
 
 echo "▸ Creating DMG…"
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
@@ -32,6 +38,8 @@ codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
 
 if [ "${1:-}" = "--no-notarize" ]; then echo "Done (not notarized): $DMG"; exit 0; fi
 echo "▸ Notarizing…"
-xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
+RESULT=$(xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait 2>&1 | tee /dev/stderr)
+grep -q "status: Accepted" <<<"$RESULT" || { echo "Notarization was not accepted: $DMG" >&2; exit 1; }
 xcrun stapler staple "$DMG"
+xcrun stapler validate "$DMG"
 echo "Done: $DMG"

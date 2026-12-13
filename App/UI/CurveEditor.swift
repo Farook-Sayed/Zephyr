@@ -79,6 +79,8 @@ struct CurveEditor: View {
 
             Text("Drag a point to reshape the curve · double-click to add a point. Speeds are % of each fan's maximum and never go below its minimum.")
                 .font(.caption).foregroundStyle(.secondary)
+
+            pointRows(nodes)
         }
     }
 
@@ -108,16 +110,83 @@ struct CurveEditor: View {
         }
         guard let id = dragging, let idx = c.curveNodes.firstIndex(where: { $0.id == id }),
               let pt = plotPoint(value.location, proxy: proxy, geo: geo) else { return }
-        c.curveNodes[idx].temperature = pt.temp
+        // One node per temperature: dragging onto another's degree moves only the speed.
+        if !taken(pt.temp, excluding: id) { c.curveNodes[idx].temperature = pt.temp }
         c.curveNodes[idx].percent = pt.pct
     }
 
     private func add(at location: CGPoint, proxy: ChartProxy, geo: GeometryProxy) {
-        guard let pt = plotPoint(location, proxy: proxy, geo: geo), store.controller.curveNodes.count < 12 else { return }
-        let node = CurveNode(temperature: pt.temp, percent: pt.pct)
-        store.controller.curveNodes.append(node)
-        store.controller.persistCurve()
-        selected = node.id
+        guard let pt = plotPoint(location, proxy: proxy, geo: geo) else { return }
+        insert(temperature: pt.temp, percent: pt.pct)
+    }
+
+    private func taken(_ temperature: Double, excluding id: UUID?) -> Bool {
+        store.controller.curveNodes.contains { $0.id != id && $0.temperature.rounded() == temperature.rounded() }
+    }
+
+    private func insert(temperature: Double, percent: Double) {
+        let c = store.controller
+        if let i = c.curveNodes.firstIndex(where: { $0.temperature.rounded() == temperature.rounded() }) {
+            c.curveNodes[i].percent = percent
+            selected = c.curveNodes[i].id
+        } else if c.curveNodes.count < 12 {
+            let node = CurveNode(temperature: temperature, percent: percent)
+            c.curveNodes.append(node)
+            selected = node.id
+        }
+        c.persistCurve()
+    }
+
+    /// Keyboard route to "add a point": the middle of the widest temperature gap, on the current line.
+    private func addInWidestGap() {
+        let nodes = store.controller.curveNodes.sorted { $0.temperature < $1.temperature }
+        guard let widest = zip(nodes, nodes.dropFirst()).max(by: { $0.1.temperature - $0.0.temperature < $1.1.temperature - $1.0.temperature }) else { return }
+        insert(temperature: ((widest.0.temperature + widest.1.temperature) / 2).rounded(),
+               percent: ((widest.0.percent + widest.1.percent) / 2).rounded())
+    }
+
+    private func edit(_ id: UUID, temperature: Double? = nil, percent: Double? = nil) {
+        let c = store.controller
+        guard let i = c.curveNodes.firstIndex(where: { $0.id == id }) else { return }
+        if let temperature {
+            let t = min(max(temperature.rounded(), tempRange.lowerBound), tempRange.upperBound)
+            if !taken(t, excluding: id) { c.curveNodes[i].temperature = t }
+        }
+        if let percent { c.curveNodes[i].percent = min(max(percent.rounded(), 0), 100) }
+        selected = id
+        c.persistCurve()
+    }
+
+    private func pointRows(_ nodes: [CurveNode]) -> some View {
+        DisclosureGroup("Edit points") {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
+                    HStack(spacing: 6) {
+                        Text("Point \(index + 1)").foregroundStyle(.secondary).frame(width: 56, alignment: .leading)
+                        TextField("Temperature", value: Binding(get: { node.temperature }, set: { edit(node.id, temperature: $0) }),
+                                  format: .number.precision(.fractionLength(0)))
+                            .frame(width: 52)
+                            .accessibilityLabel("Point \(index + 1) temperature in degrees Celsius")
+                        Text("°C").foregroundStyle(.secondary)
+                        TextField("Speed", value: Binding(get: { node.percent }, set: { edit(node.id, percent: $0) }),
+                                  format: .number.precision(.fractionLength(0)))
+                            .frame(width: 52)
+                            .accessibilityLabel("Point \(index + 1) fan speed in percent")
+                        Text("%").foregroundStyle(.secondary)
+                        Button("Remove") { selected = node.id; remove() }
+                            .disabled(nodes.count <= 2)
+                            .accessibilityLabel("Remove point \(index + 1)")
+                    }
+                }
+                Button("Add Point") { addInWidestGap() }.disabled(nodes.count >= 12)
+            }
+            .textFieldStyle(.roundedBorder)
+            .multilineTextAlignment(.trailing)
+            .monospacedDigit()
+            .controlSize(.small)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.callout)
     }
 
     private func remove() {

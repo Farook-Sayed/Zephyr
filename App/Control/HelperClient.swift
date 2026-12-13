@@ -103,6 +103,19 @@ final class HelperClient {
                       onFailure: { "\($0.localizedDescription)" })
     }
 
+    /// Returns an error description, or nil on success. Allows for the helper running `pmset`.
+    func setKeepAwake(_ on: Bool, externalDisplay: Bool, sleepIfLidClosed: Bool) async -> String? {
+        await perform(timeout: 20, { proxy, reply in
+            proxy.setKeepAwake(on, externalDisplay: externalDisplay, sleepIfLidClosed: sleepIfLidClosed, reply: reply)
+        }, onFailure: { "\($0.localizedDescription)" })
+    }
+
+    /// True while a fan that was told to return to macOS still hasn't confirmed it.
+    func releasePending() async -> Bool {
+        await perform(timeout: 3, { proxy, reply in proxy.status { reply($0["releasePending"]?.boolValue ?? false) } },
+                      onFailure: { _ in false })
+    }
+
     func ping() async -> String? {
         await perform(timeout: 3, { proxy, reply in proxy.version { reply($0) } }, onFailure: { _ in nil })
     }

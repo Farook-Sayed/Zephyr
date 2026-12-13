@@ -19,8 +19,7 @@ final class IOReportEnergy {
     private let unitLabel: UnitLabel
     private let intValue: IntValue
 
-    private var previous: CFDictionary?
-    private var previousTime: Date?
+    private var previous: (sample: CFDictionary, at: ContinuousClock.Instant)?
 
     struct Watts { var cpu = 0.0, gpu = 0.0, ane = 0.0, dram = 0.0 }
 
@@ -49,18 +48,19 @@ final class IOReportEnergy {
         channelName = name
         unitLabel = unit
         intValue = value
-        previous = samples(sub, subscribedChannels, nil)?.takeRetainedValue()
-        previousTime = Date()
+        if let first = samples(sub, subscribedChannels, nil)?.takeRetainedValue() { previous = (first, ContinuousClock.now) }
     }
 
     /// Average power since the previous call.
     func read() -> Watts? {
-        guard let current = createSamples(subscription, subscribed, nil)?.takeRetainedValue(),
-              let previous, let previousTime else { return nil }
-        let now = Date()
-        defer { self.previous = current; self.previousTime = now }
-        let dt = now.timeIntervalSince(previousTime)
-        guard dt > 0.05, let diff = createDelta(previous, current, nil)?.takeRetainedValue(),
+        guard let current = createSamples(subscription, subscribed, nil)?.takeRetainedValue() else { return nil }
+        // Stored before anything can return, so one failed first sample doesn't disable this for good.
+        let now = ContinuousClock.now
+        let last = previous
+        previous = (current, now)
+        guard let last else { return nil }
+        let dt = (now - last.at) / .seconds(1)
+        guard dt > 0.05, let diff = createDelta(last.sample, current, nil)?.takeRetainedValue(),
               let channels = (diff as NSDictionary)["IOReportChannels"] as? [CFDictionary] else { return nil }
 
         var w = Watts()

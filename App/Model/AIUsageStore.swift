@@ -37,7 +37,8 @@ final class AIUsageStore {
     @ObservationIgnored private var lastGeminiAttempt: ContinuousClock.Instant?
     @ObservationIgnored private let codexLog = CodexSessionLog()
     @ObservationIgnored private let claudeCache = ClaudeConfigCache()
-    @ObservationIgnored private var triedLiveCodex = false
+    /// Bumped when the signed-in Claude account changes, so a check already in flight is discarded.
+    @ObservationIgnored private var claudeGeneration = 0
     @ObservationIgnored private var claudeFileSignature = ""
     @ObservationIgnored private var claudeSnapshot: AIQuotaReading?
     private static let geminiRefreshInterval = Duration.seconds(600)
@@ -125,7 +126,6 @@ final class AIUsageStore {
                 codexRefreshing = false
                 codex = nil
                 codexError = nil
-                triedLiveCodex = false
             }
         case .claude:
             claudeEnabled = enabled
@@ -140,6 +140,7 @@ final class AIUsageStore {
                 claudeError = nil
                 claudeSnapshot = nil
                 claudeFileSignature = ""
+                UserDefaults.standard.removeObject(forKey: "claudeAccountSeen")
                 try? FileManager.default.removeItem(at: ClaudeStatusLine.snapshotURL) // don't leave usage data behind
             }
         case .gemini:
@@ -159,12 +160,9 @@ final class AIUsageStore {
         start()
     }
 
+    /// Passive only, as the opt-in text promises: live checks happen when their button is pressed.
     func refreshIfNeeded() {
-        if codexEnabled {
-            Task { await scanCodexLog() }
-            // Only when Codex has left no usable record at all: one live query to get a first value.
-            if codex == nil, !triedLiveCodex { refreshCodex() }
-        }
+        if codexEnabled { Task { await scanCodexLog() } }
         if claudeEnabled { Task { await readClaude() } }
         refreshGeminiIfDue()
     }
@@ -184,10 +182,9 @@ final class AIUsageStore {
         codexError = nil
     }
 
-    /// Live check: launches Codex's own app server once. Used for "Check now" and as a first-value fallback.
+    /// Live check: launches Codex's own app server once, for "Check now".
     func refreshCodex() {
         guard codexEnabled, codexRequest == nil else { return }
-        triedLiveCodex = true
         codexRefreshing = true
         codexRequest = Task {
             do {
@@ -216,14 +213,17 @@ final class AIUsageStore {
         guard claudeEnabled, claudeRequest == nil else { return }
         claudeRefreshing = true
         claudeError = nil
+        let generation = claudeGeneration
         claudeRequest = Task {
             do {
                 let reading = try await ClaudeQuotaClient.read()
                 guard !Task.isCancelled else { return }
-                adoptClaude(reading)
+                if generation == claudeGeneration { adoptClaude(reading) }
             } catch {
                 guard !Task.isCancelled else { return }
                 await readClaude()
+                // Tracking may have been switched off and on again during that read.
+                guard !Task.isCancelled else { return }
                 claudeError = error.localizedDescription
             }
             claudeRefreshing = false
@@ -261,7 +261,7 @@ final class AIUsageStore {
         let previousSig = claudeFileSignature
         let previousSnap = claudeSnapshot
         let cache = claudeCache
-        let result: (sig: String, snap: AIQuotaReading?, cached: AIQuotaReading?) = await Task.detached(priority: .utility) {
+        let result: (sig: String, snap: AIQuotaReading?, latest: ClaudeConfigCache.Latest) = await Task.detached(priority: .utility) {
             var sig = previousSig
             var snap = previousSnap
             if let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
@@ -270,26 +270,45 @@ final class AIUsageStore {
                 if nextSig != previousSig {
                     let decoder = JSONDecoder()
                     decoder.dateDecodingStrategy = .secondsSince1970
-                    snap = (try? Data(contentsOf: url)).flatMap { try? decoder.decode(AIQuotaReading.self, from: $0) }
-                    sig = nextSig
+                    // A failed read keeps the old signature, so it is tried again.
+                    if let data = ClaudeUsageRecorder.boundedFile(url, limit: ClaudeUsageRecorder.snapshotLimit),
+                       let decoded = try? decoder.decode(AIQuotaReading.self, from: data) {
+                        snap = decoded
+                        sig = nextSig
+                    }
                 }
             } else if previousSig != "" {
                 sig = ""
                 snap = nil
             }
-            let cached = cache.latest()
-            return (sig, snap, cached)
+            return (sig, snap, cache.latest())
         }.value
         guard claudeEnabled else { return }
         claudeFileSignature = result.sig
         claudeSnapshot = result.snap
+        if let account = result.latest.account { noteClaudeAccount(account) }
         let best: AIQuotaReading?
-        switch (result.snap, result.cached) {
+        switch (claudeSnapshot, result.latest.reading) {
         case let (a?, b?): best = a.reportedAt >= b.reportedAt ? a : b
         case let (a?, nil): best = a
         case let (nil, b?): best = b
         case (nil, nil): best = nil
         }
         if let best { adoptClaude(best) }
+    }
+
+    /// On an account change, drops everything that belonged to the previous one. The status-line snapshot
+    /// doesn't say whose it is, so it goes too.
+    private func noteClaudeAccount(_ account: String) {
+        let seen = UserDefaults.standard.string(forKey: "claudeAccountSeen")
+        guard seen != account else { return }
+        UserDefaults.standard.set(account, forKey: "claudeAccountSeen")
+        guard let seen, !seen.isEmpty else { return }
+        claudeGeneration += 1
+        claude = nil
+        claudeError = nil
+        claudeSnapshot = nil
+        claudeFileSignature = ""
+        try? FileManager.default.removeItem(at: ClaudeStatusLine.snapshotURL)
     }
 }

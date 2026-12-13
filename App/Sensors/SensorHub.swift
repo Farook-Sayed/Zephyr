@@ -12,11 +12,12 @@ actor SensorHub {
     var hasSMC: Bool { smc != nil }
     var fanLimitsKnown: Bool { !(smc?.fans().isEmpty ?? true) }
 
-    func sample(detailed: Bool) -> Snapshot {
+    func sample(detailed: Bool, everyCore: Bool = false) -> Snapshot {
         var s = Snapshot()
         s.fans = smc?.fans() ?? []
+        s.fanCount = smc?.fanCount ?? 0
 
-        var temps = smc?.temps(detailed: detailed) ?? []
+        var temps = smc?.temps(detailed: detailed, everyCore: everyCore) ?? []
         // HID die sensors are comparatively expensive and duplicate the SMC core sensors; dashboard only.
         if detailed, let hidTemps = hid?.read() { temps.append(contentsOf: hidTemps) }
         s.temps = temps

@@ -93,9 +93,12 @@ enum GeminiQuotaClient {
 
         let handle = output.fileHandleForReading
         let (chunks, continuation) = AsyncStream<Data>.makeStream()
+        // Capped where it is produced: the stream itself buffers without limit.
+        let received = Counter()
         handle.readabilityHandler = { reader in
             let chunk = reader.availableData
-            if chunk.isEmpty {
+            received.bytes += chunk.count
+            if chunk.isEmpty || received.bytes > 262_144 {
                 reader.readabilityHandler = nil
                 continuation.finish()
             } else {
@@ -112,7 +115,6 @@ enum GeminiQuotaClient {
         var data = Data()
         for await chunk in chunks {
             try Task.checkCancellation()
-            guard data.count + chunk.count <= 262_144 else { throw Failure.disconnected }
             data.append(chunk)
         }
         try Task.checkCancellation()
@@ -132,6 +134,9 @@ enum GeminiQuotaClient {
         guard !windows.isEmpty else { throw Failure.noQuota }
         return AIQuotaReading(reportedAt: Date(), windows: windows)
     }
+
+    /// Only touched by the pipe's readability handler, which runs serially.
+    private final class Counter: @unchecked Sendable { var bytes = 0 }
 
     private static func parseResetTime(_ value: String) -> Date? {
         (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))

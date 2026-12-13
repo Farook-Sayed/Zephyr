@@ -37,6 +37,8 @@ struct FanReading: Identifiable, Codable, Sendable, Equatable {
     var isForced: Bool
 
     var percentOfMax: Double { maxRPM > 0 ? rpm / maxRPM * 100 : 0 }
+    /// Both limits read and make sense; without that no speed can be chosen for this fan.
+    var hasValidRange: Bool { minRPM.isFinite && maxRPM.isFinite && minRPM >= 0 && maxRPM > 0 && minRPM <= maxRPM }
 }
 
 struct TempReading: Identifiable, Codable, Sendable, Equatable {
@@ -85,16 +87,19 @@ struct BatteryInfo: Codable, Sendable, Equatable {
         guard let d = designMAh, let f = fullChargeMAh, d > 0 else { return nil }
         return min(100, f / d * 100)
     }
-    /// Derived with Apple's published 80% service threshold; the OS-level flag is not exposed to apps.
+    /// Capacity against Apple's published 80% threshold. The service flag itself isn't exposed to apps, and a
+    /// battery can need service for reasons capacity doesn't show.
     var condition: String {
         guard let h = healthPercent else { return "Unknown" }
-        return h >= 80 ? "Normal" : "Service Recommended"
+        return h >= 80 ? "80% or more" : "Below 80%"
     }
 }
 
 struct StorageInfo: Codable, Sendable, Equatable {
     var readBytesPerSec: Double = 0
     var writeBytesPerSec: Double = 0
+    /// False when no drive could be compared with its previous reading.
+    var ratesKnown = false
     var smartStatus: String?
     var model: String?
     var writtenSinceBootBytes: Double?
@@ -145,6 +150,8 @@ enum ThermalPressure: Int, Codable, Sendable, Comparable {
 struct Snapshot: Codable, Sendable, Equatable {
     var date = Date()
     var fans: [FanReading] = []
+    /// How many fans the Mac has, which can exceed the number that could be read this time.
+    var fanCount = 0
     var temps: [TempReading] = []
     var power = PowerReading.empty
     var adapter = AdapterInfo()
@@ -166,8 +173,11 @@ struct Snapshot: Codable, Sendable, Equatable {
     var ssdTemp: Double? { temps(.ssd).map(\.celsius).max() }
     var batteryTemp: Double? { battery.temperatureC ?? temps(.battery).map(\.celsius).max() }
 
-    /// Hottest of the sensors that matter for throttling and the safety watchdog.
+    /// Hottest of CPU, GPU (averaged) and SSD: what the fan curves and the lid cool-down follow.
     var hottestCore: Double? { [cpuMax, gpuTemp, ssdTemp].compactMap { $0 }.max() }
+
+    /// The single hottest CPU, GPU or SSD sensor. Safety limits use this, so an average can't hide a hotspot.
+    var safetyMax: Double? { temps.filter { [.cpu, .gpu, .ssd].contains($0.group) }.map(\.celsius).max() }
 
     var averageFanRPM: Double? {
         fans.isEmpty ? nil : fans.map(\.rpm).reduce(0, +) / Double(fans.count)
@@ -190,7 +200,7 @@ enum Metric: String, CaseIterable, Sendable {
     case fan0, fan1
     case fanPercent
     case systemW, cpuW, gpuW, batteryW
-    case diskRead, diskWrite
+    case diskRead, diskWrite, diskTotal, fanAverage, batteryPercent
     case gpuUtil
     case memUsed
     case netDown, netUp

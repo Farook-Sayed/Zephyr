@@ -16,7 +16,9 @@
 		<string>app.zephyr.Zephyr</string>
 	</array>
 	<key>RunAtLoad</key>
-	<false/>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
 	<key>ProcessType</key>
 	<string>Interactive</string>
 </dict>

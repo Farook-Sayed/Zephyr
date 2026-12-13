@@ -177,7 +177,7 @@ struct TimeSeriesChart: View {
         .chartYAxis {
             AxisMarks(position: .trailing) { v in
                 AxisGridLine().foregroundStyle(.quaternary)
-                AxisValueLabel { if let d = v.as(Double.self) { Text("\(Int(d))").monospacedDigit() } }
+                AxisValueLabel { if let d = v.as(Double.self) { Text(d.formatted(.number.precision(.fractionLength(0...2)))).monospacedDigit() } }
             }
         }
         .chartXAxis {

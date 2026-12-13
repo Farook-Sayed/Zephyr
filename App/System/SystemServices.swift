@@ -94,10 +94,12 @@ enum SnapshotExporter {
 
     @MainActor
     static func export(_ snapshot: Snapshot) {
-        // Keep personal network details out of a file the user may share.
+        // Keep personal details out of a file the user may share: addresses, network name, and which apps
+        // are running and where they live.
         var snapshot = snapshot
         snapshot.network.localIPv4 = nil
         snapshot.network.wifi?.ssid = nil
+        snapshot.memory.topProcesses = []
         let report = Report(generated: Date(),
                             appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0",
                             model: sysctlString("hw.model"),

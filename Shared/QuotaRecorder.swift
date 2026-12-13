@@ -32,6 +32,37 @@ enum ClaudeUsageRecorder {
             .appendingPathComponent("claude-quota.json")
     }
 
+    /// Claude Code's status-line JSON and Zephyr's snapshot are both a few kilobytes.
+    static let inputLimit = 1_000_000
+    static let snapshotLimit = 64_000
+
+    /// At most `limit` bytes of a stream, or `nil` if it is longer. The rest is drained, not kept, so the writer
+    /// never sees a broken pipe.
+    static func boundedRead(_ handle: FileHandle, limit: Int) -> Data? {
+        var data = Data()
+        var tooLong = false
+        while let chunk = try? handle.read(upToCount: 65_536), !chunk.isEmpty {
+            if tooLong || data.count + chunk.count > limit {
+                tooLong = true
+                data.removeAll()
+            } else {
+                data.append(chunk)
+            }
+        }
+        return tooLong ? nil : data
+    }
+
+    /// The contents of a regular file no larger than `limit`, checked on the handle that is then read.
+    static func boundedFile(_ url: URL, limit: Int) -> Data? {
+        // Non-blocking, so a pipe planted at the path can't hang the caller.
+        let descriptor = open(url.path, O_RDONLY | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= limit else { return nil }
+        return boundedRead(handle, limit: limit)
+    }
+
     /// Reads Claude Code's status-line JSON from `input` and stores the rate-limit windows, if present.
     static func record(_ input: Data, to url: URL = snapshotURL, now: Date = Date()) throws {
         let payload = try JSONDecoder().decode(Payload.self, from: input)

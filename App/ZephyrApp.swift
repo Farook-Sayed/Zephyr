@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         AIUsageStore.shared.start()
         MenuBarPages.shared.start()
+        TelemetryStore.shared.lidAwake.start()
         let mods = cmdKey | optionKey | controlKey
         let controller = TelemetryStore.shared.controller
         HotKeyCenter.shared.register(keyCode: kVK_ANSI_F, modifiers: mods, id: 1) { controller.cycleMode() }
@@ -67,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task { @MainActor in
+            await TelemetryStore.shared.lidAwake.releaseForQuit()
             await TelemetryStore.shared.controller.restoreForQuit()
             NSApp.reply(toApplicationShouldTerminate: true)
         }

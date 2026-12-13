@@ -9,7 +9,12 @@ import Observation
 final class FanController {
     // MARK: User settings
     private(set) var mode: FanMode = .automatic
-    var syncAll: Bool { didSet { defaults.set(syncAll, forKey: "syncAll") } }
+    var syncAll: Bool {
+        didSet {
+            defaults.set(syncAll, forKey: "syncAll")
+            if syncAll { unifyManualPercent() } // otherwise a fan would keep a speed the single slider doesn't show
+        }
+    }
     var manualPercent: [Double] { didSet { defaults.set(manualPercent, forKey: "manualPercent") } }
     var curveNodes: [CurveNode]
     /// With the lid closed and the Mac cool, give the fans back to macOS whatever mode is selected.
@@ -21,19 +26,27 @@ final class FanController {
     // MARK: State
     private(set) var failsafeActive = false
     private(set) var coolDownActive = false
+    /// Set by `LidAwakeController`: the lid is closed with no monitor and Zephyr is keeping the Mac awake.
+    @ObservationIgnored var lidClosedAwake = false
+    /// Fan assist for that case while the mode is Automatic.
+    private(set) var lidCooling = false
     private(set) var helperState: HelperState = .notInstalled
     private(set) var helperNotice: String?
     private(set) var lastError: String?
     private(set) var lastTargets: [Double] = []
 
-    @ObservationIgnored private let helper = HelperClient()
+    @ObservationIgnored private let helper: HelperClient
+    private(set) var helperVersion: String?
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var slewState: [Int: Double] = [:]
+    /// Last target computed for each fan, by hardware index, for polls where that fan can't be read.
+    @ObservationIgnored private var lastTargetByFan: [Int: Double] = [:]
+    @ObservationIgnored private var missedPings = 0
     @ObservationIgnored private var lastSentTargets: [Double] = []
-    @ObservationIgnored private var lastSendDate = Date.distantPast
+    @ObservationIgnored private var lastSendDate: ContinuousClock.Instant?
     @ObservationIgnored private var overriding = false
-    @ObservationIgnored private var lastHelperCheck = Date.distantPast
-    @ObservationIgnored private var lastUpdate = Date()
+    @ObservationIgnored private var lastHelperCheck: ContinuousClock.Instant?
+    @ObservationIgnored private var lastUpdate = ContinuousClock.now
     /// Helper commands run strictly in order; `generation` invalidates anything queued before a mode change.
     @ObservationIgnored private var commandChain: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
@@ -42,9 +55,14 @@ final class FanController {
     static let failsafeRelease = HelperConstants.criticalRelease
     static let lidResumeMargin = 5.0
 
-    init() {
+    init(helper: HelperClient) {
+        self.helper = helper
         syncAll = defaults.object(forKey: "syncAll") as? Bool ?? true
-        manualPercent = defaults.array(forKey: "manualPercent") as? [Double] ?? []
+        var saved = defaults.array(forKey: "manualPercent") as? [Double] ?? []
+        if defaults.object(forKey: "syncAll") as? Bool ?? true, let first = saved.first {
+            saved = Array(repeating: first, count: saved.count)
+        }
+        manualPercent = saved
         curveSensor = CurveSensor(rawValue: defaults.string(forKey: "curveSensor") ?? "") ?? .cpu
         if let data = defaults.data(forKey: "curveNodes"), let nodes = try? JSONDecoder().decode([CurveNode].self, from: data), nodes.count >= 2 {
             curveNodes = nodes
@@ -59,6 +77,7 @@ final class FanController {
         let thresholdCeiling = 60.0
         #endif
         lidCoolThreshold = storedThreshold > 0 ? min(max(storedThreshold, 30), thresholdCeiling) : 45
+        curveNodes = FanPolicy.normalized(curveNodes)
         #if DEBUG
         // Launch argument for testing: `--mode manual`. Not available in release builds.
         if let i = CommandLine.arguments.firstIndex(of: "--mode"), i + 1 < CommandLine.arguments.count,
@@ -73,11 +92,19 @@ final class FanController {
 
     // MARK: Intent
 
+    private static let helperUnavailableSuffix = ", which isn't available right now."
+
     func setMode(_ new: FanMode) {
         guard new != mode else { return }
+        // Don't arm an override that would only take effect later, when the helper turns up.
+        guard new == .automatic || helperState.isReady else {
+            lastError = "\(new.title) needs the fan helper\(Self.helperUnavailableSuffix)"
+            return
+        }
         mode = new
         generation += 1
         slewState.removeAll()
+        lastTargetByFan.removeAll()
         lastSentTargets = []
         lastError = nil
         if new == .automatic { releaseToSystem() }
@@ -95,7 +122,7 @@ final class FanController {
     }
 
     func setManualPercent(_ value: Double, fan: Int, fans: [FanReading]) {
-        ensureManualCapacity(fans.count)
+        ensureManualCapacity(max(fans.count, fan + 1))
         if syncAll {
             for i in manualPercent.indices { manualPercent[i] = value }
         } else if fan < manualPercent.count {
@@ -104,7 +131,12 @@ final class FanController {
     }
 
     private func ensureManualCapacity(_ n: Int) {
-        while manualPercent.count < n { manualPercent.append(50) }
+        while manualPercent.count < n { manualPercent.append(syncAll ? manualPercent.first ?? 50 : 50) }
+    }
+
+    private func unifyManualPercent() {
+        guard let first = manualPercent.first else { return }
+        manualPercent = Array(repeating: first, count: manualPercent.count)
     }
 
     // MARK: Helper lifecycle
@@ -114,11 +146,28 @@ final class FanController {
     func refreshHelperState() {
         let registered = helper.registrationState
         Task {
-            if let version = await helper.ping() {
+            let version = await helper.ping()
+            helperVersion = version
+            if let version {
+                missedPings = 0
+                if lastError?.hasSuffix(Self.helperUnavailableSuffix) == true { lastError = nil }
+                let pendingMessage = "The fan helper is still trying to hand the fans back to macOS."
+                if await helper.releasePending() {
+                    lastError = pendingMessage
+                } else if lastError == pendingMessage {
+                    lastError = nil
+                }
                 helperState = .ready
                 helperNotice = version == HelperConstants.helperVersion ? nil
                     : "The installed fan helper (v\(version)) is out of date. Download install-helper.sh from github.com/Farook-Sayed/Zephyr/releases and run it again to update it."
             } else {
+                // One missed ping changes nothing. After two, forget the chosen mode, so it can't silently
+                // come back to life whenever the helper does.
+                missedPings += 1
+                if missedPings >= 2, mode != .automatic {
+                    setMode(.automatic)
+                    lastError = "The fan helper stopped answering, so Zephyr went back to Automatic."
+                }
                 helperNotice = nil
                 switch registered {
                 case .requiresApproval: helperState = .requiresApproval
@@ -144,9 +193,23 @@ final class FanController {
     }
 
     func uninstallHelper() {
+        setMode(.automatic)
         Task {
-            _ = await helper.restoreAutomatic()
-            try? await helper.unregister()
+            // Hand everything back first, and keep the helper if that fails: it is what retries.
+            if helperState.isReady {
+                var error = await helper.setKeepAwake(false, externalDisplay: false, sleepIfLidClosed: false)
+                if error == nil { error = await helper.restoreAutomatic() }
+                if let error {
+                    lastError = "The helper was not removed: \(error)"
+                    return
+                }
+            }
+            do {
+                try await helper.unregister()
+                lastError = nil
+            } catch {
+                lastError = "Couldn't remove the helper: \(error.localizedDescription). If you installed it with install-helper.sh, run uninstall-helper.sh."
+            }
             refreshHelperState()
         }
     }
@@ -169,6 +232,7 @@ final class FanController {
     }
 
     private func releaseToSystem() {
+        if LidScreen.dryRun { return NSLog("dry run: fans back to macOS") }
         guard overriding || helperState.isReady else { return }
         overriding = false
         lastTargets = []
@@ -181,26 +245,31 @@ final class FanController {
     // MARK: Control loop
 
     func update(with snap: Snapshot) {
-        let now = Date()
-        let dt = now.timeIntervalSince(lastUpdate)
+        let now = ContinuousClock.now
+        let dt = (now - lastUpdate) / .seconds(1)
         lastUpdate = now
-        if now.timeIntervalSince(lastHelperCheck) > 30 { lastHelperCheck = now; refreshHelperState() }
+        if lastHelperCheck.map({ now - $0 > .seconds(30) }) ?? true { lastHelperCheck = now; refreshHelperState() }
+        // With no fan readable, nothing is sent and the helper's heartbeat timeout hands the fans back.
         guard !snap.fans.isEmpty else { return }
-        ensureManualCapacity(snap.fans.count)
+        let fanCount = max(snap.fanCount, snap.fans.map { $0.id + 1 }.max() ?? 0)
+        ensureManualCapacity(fanCount)
         updateFailsafe(snap)
         updateCoolDown(snap)
+        updateLidCooling(snap)
 
         // Lid closed and cool: macOS has the fans. The safety limits above still apply if that changes.
         guard !coolDownActive else { return }
-        guard mode != .automatic || failsafeActive else { return }
+        guard wantsControl else { return }
 
         let controlTemp = [snap.cpuMax, snap.gpuTemp].compactMap { $0 }.max()
-        var targets: [Double] = []
-        for fan in snap.fans {
+        for fan in snap.fans where fan.hasValidRange {
             let span = max(fan.maxRPM, 1)
             var wantPercent: Double
             var immediate = true
             switch mode {
+            case .automatic where lidCooling && !failsafeActive:
+                immediate = false
+                wantPercent = controlTemp.map { FanPolicy.performancePercent(temp: $0, minPercent: fan.minRPM / span * 100) } ?? 100
             case .automatic, .fullBlast:
                 wantPercent = 100
             case .manual:
@@ -218,8 +287,11 @@ final class FanController {
             let previous = slewState[fan.id] ?? fan.rpm
             let next = immediate ? raw : FanPolicy.slew(current: previous, target: raw, dt: dt, up: 700, down: 220)
             slewState[fan.id] = next
-            targets.append(min(max(next, fan.minRPM), fan.maxRPM))
+            lastTargetByFan[fan.id] = min(max(next, fan.minRPM), fan.maxRPM)
         }
+        // Indexed by hardware fan number, so a missing reading can never shift a speed onto another fan.
+        // A fan never read stays with macOS (-1); one that drops out keeps its last target.
+        let targets = (0..<fanCount).map { lastTargetByFan[$0] ?? -1 }
         lastTargets = targets
         send(targets)
     }
@@ -238,16 +310,32 @@ final class FanController {
         }
     }
 
+    /// Whether Zephyr, not macOS, should be driving the fans right now.
+    private var wantsControl: Bool { mode != .automatic || failsafeActive || lidCooling }
+
+    private func updateLidCooling(_ snap: Snapshot) {
+        let next = lidClosedAwake && mode == .automatic
+            && AwakePolicy.lidCooling(active: lidCooling, hottest: snap.hottestCore, low: lidCoolThreshold)
+        guard next != lidCooling else { return }
+        lidCooling = next
+        slewState.removeAll()
+        lastSentTargets = []
+        if !next, mode == .automatic, !failsafeActive {
+            generation += 1
+            releaseToSystem()
+        }
+    }
+
     private func updateFailsafe(_ snap: Snapshot) {
-        guard let hot = snap.hottestCore else { return }
-        if !failsafeActive, hot >= Self.failsafeTrip, mode != .automatic {
+        guard let hot = snap.safetyMax else { return }
+        if !failsafeActive, hot >= Self.failsafeTrip, mode != .automatic || lidCooling {
             failsafeActive = true
             notifyFailsafe(temp: hot)
         } else if failsafeActive, hot < Self.failsafeRelease {
             // The helper keeps the fans at maximum until the Mac has cooled, whatever mode is selected, so the
             // app mirrors that instead of announcing "Automatic" while the fans are still forced.
             failsafeActive = false
-            if mode == .automatic { releaseToSystem() } // we were only holding them for the failsafe
+            if mode == .automatic, !lidCooling { releaseToSystem() } // we were only holding them for the failsafe
         }
     }
 
@@ -265,17 +353,18 @@ final class FanController {
     }
 
     private func send(_ targets: [Double]) {
+        if LidScreen.dryRun { return NSLog("%@", "dry run: would set fans to \(targets.map { Int($0) })") }
         guard helperState.isReady else { return }
-        let now = Date()
+        let now = ContinuousClock.now
         let changed = zip(targets, lastSentTargets).contains { abs($0 - $1) > 25 } || targets.count != lastSentTargets.count
         // Resend periodically even when unchanged: it doubles as the helper's heartbeat.
-        guard changed || now.timeIntervalSince(lastSendDate) > 5 else { return }
+        guard changed || lastSendDate.map({ now - $0 > .seconds(5) }) ?? true else { return }
         lastSentTargets = targets
         lastSendDate = now
         overriding = true
         let gen = generation
         enqueue { [self] in
-            guard gen == generation, mode != .automatic || failsafeActive else { return } // superseded by a mode change
+            guard gen == generation, wantsControl else { return } // superseded by a mode change
             if let error = await helper.setFanTargets(targets) {
                 lastError = error
                 lastSentTargets = []
@@ -288,6 +377,7 @@ final class FanController {
     var statusLine: String {
         if failsafeActive { return "Safety override active" }
         if coolDownActive { return "Lid closed and cool: macOS has the fans" }
+        if lidCooling { return "Lid closed: cooling while awake" }
         if mode != .automatic, !helperState.isReady { return "Fan helper required" }
         return mode == .automatic ? "Handled by macOS" : mode.title
     }

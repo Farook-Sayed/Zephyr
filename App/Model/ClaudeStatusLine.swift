@@ -21,8 +21,8 @@ enum ClaudeStatusLine {
 
     /// Invoked by Claude Code (legacy path) before Zephyr starts any UI or hardware services.
     static func run() -> Never {
-        let input = FileHandle.standardInput.readDataToEndOfFile()
-        if UserDefaults.standard.bool(forKey: "claudeUsageEnabled") {
+        let enabled = UserDefaults.standard.bool(forKey: "claudeUsageEnabled")
+        if let input = ClaudeUsageRecorder.boundedRead(FileHandle.standardInput, limit: enabled ? ClaudeUsageRecorder.inputLimit : 0), enabled {
             try? ClaudeUsageRecorder.record(input)
         }
         exit(EXIT_SUCCESS)
@@ -76,10 +76,16 @@ enum ClaudeStatusLine {
 /// Passive reader for Claude Code's cached `/usage` snapshot in `~/.claude.json` (`cachedUsageUtilization`).
 /// Zero setup and zero network: only checks file mtime/size unless the file changed.
 final class ClaudeConfigCache: @unchecked Sendable {
+    struct Latest: Sendable {
+        /// The signed-in account: empty when signed out, `nil` when the file couldn't be read.
+        var account: String?
+        var reading: AIQuotaReading?
+    }
+
     private let configURL: URL
     private let lock = NSLock()
     private var signature = ""
-    private var cached: AIQuotaReading?
+    private var cached = Latest()
 
     init() {
         let dir = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 }
@@ -87,25 +93,23 @@ final class ClaudeConfigCache: @unchecked Sendable {
         self.configURL = base.appendingPathComponent(".claude.json")
     }
 
-    func latest() -> AIQuotaReading? {
+    func latest() -> Latest {
+        lock.lock()
+        defer { lock.unlock() }
         guard let values = try? configURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
               let mtime = values.contentModificationDate else {
-            lock.lock(); signature = ""; cached = nil; lock.unlock()
-            return nil
-        }
-        // Claude Code keeps conversation history in this file; refuse a pathologically large one rather than parse it.
-        if (values.fileSize ?? 0) > 16_000_000 {
-            lock.lock(); signature = ""; cached = nil; lock.unlock()
-            return nil
+            signature = ""
+            cached = Latest()
+            return cached
         }
         let sig = "\(mtime.timeIntervalSince1970)|\(values.fileSize ?? 0)"
-        lock.lock()
-        if sig == signature { defer { lock.unlock() }; return cached }
-        lock.unlock()
-
-        let reading = Self.parse(url: configURL, fallbackDate: mtime)
-        lock.lock(); signature = sig; cached = reading; lock.unlock()
-        return reading
+        if sig == signature { return cached }
+        // Claude Code keeps conversation history in this file; refuse a pathologically large one rather than parse it.
+        // A half-written or unreadable file is not remembered, so the next poll tries again.
+        guard let parsed = Self.parse(url: configURL, fallbackDate: mtime) else { return Latest() }
+        signature = sig
+        cached = parsed
+        return cached
     }
 
     private struct Document: Decodable {
@@ -133,11 +137,16 @@ final class ClaudeConfigCache: @unchecked Sendable {
     private static let isoWithFractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     private static let isoStandard = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
 
-    private static func parse(url: URL, fallbackDate: Date) -> AIQuotaReading? {
-        guard let data = try? Data(contentsOf: url),
-              let doc = try? JSONDecoder().decode(Document.self, from: data),
-              let cache = doc.cachedUsageUtilization,
-              let util = cache.utilization else { return nil }
+    private static func parse(url: URL, fallbackDate: Date) -> Latest? {
+        guard let data = ClaudeUsageRecorder.boundedFile(url, limit: 16_000_000),
+              let doc = try? JSONDecoder().decode(Document.self, from: data) else { return nil }
+        let account = doc.oauthAccount?.accountUuid ?? ""
+        return Latest(account: account, reading: reading(in: doc, fallbackDate: fallbackDate))
+    }
+
+    private static func reading(in doc: Document, fallbackDate: Date) -> AIQuotaReading? {
+        guard let cache = doc.cachedUsageUtilization, let util = cache.utilization else { return nil }
+        // Usage cached for a previously signed-in account is not this account's.
         if let active = doc.oauthAccount?.accountUuid, let cachedID = cache.accountUuid, active != cachedID {
             return nil
         }
@@ -177,7 +186,8 @@ enum ClaudeQuotaClient {
             case .noQuota: "Claude didn't return a quota. Check that Claude Code is signed in with your Claude.ai account."
             case .timeout: "Claude took too long to respond."
             case .disconnected: "Couldn't read usage from Claude Code."
-            case .message(let text): text
+            // Text from the CLI: one line, bounded, before it reaches the interface.
+            case .message(let text): String(text.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(200))
             }
         }
     }

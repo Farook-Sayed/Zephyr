@@ -62,15 +62,32 @@ struct SettingsView: View {
                     Text("Applies in every mode, including Full Blast. It uses the hottest of CPU, GPU and SSD, only while the lid is closed (a Mac awake with an external display). Your own setting returns \(Int(FanController.lidResumeMargin)) °C higher, or when you open the lid.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if LidMonitor.hasLid {
+                    Section("Stay awake for Claude") {
+                        @Bindable var awake = store.lidAwake
+                        Toggle("Stay awake with the lid closed while Claude is open", isOn: $awake.enabled)
+                        if awake.enabled {
+                            Toggle("Only while charging", isOn: $awake.onlyWhileCharging)
+                            Stepper(value: $awake.batteryFloor, in: 10...50, step: 5) {
+                                Text("On battery, let it sleep at \(Int(awake.batteryFloor))%")
+                            }
+                            if let line = awake.statusLine { LabeledContent("Now", value: line) }
+                            if let error = awake.lastError { Text(error).font(.caption).foregroundStyle(.red) }
+                        }
+                        Text("Lets Claude's Remote Control reach your Mac with the lid shut. While this is active the Mac does not go to sleep at all, lid open or closed. Closing the lid locks the screen and turns it off, and if the closed Mac stays above \(Int(AwakePolicy.heatLimit)) °C for two minutes, it sleeps. Neither applies while an external monitor is connected. Never put it in a bag while awake.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Section("Fan helper") {
                     LabeledContent("Status", value: statusText(store.controller.helperState))
                     HStack {
                         Button("Enable Fan Control…") { store.controller.installHelper() }
                             .disabled(store.controller.helperState.isReady)
-                        Button("Remove Helper") { store.controller.uninstallHelper() }
+                        Button("Remove Helper") { store.lidAwake.enabled = false; store.controller.uninstallHelper() }
                             .disabled(store.controller.helperState == .notInstalled)
                     }
-                    Text("Changing fan speed writes to the System Management Controller, which needs administrator rights. Zephyr uses a small background helper that does nothing else, accepts connections only from this app, and hands the fans back to macOS if the app quits, crashes, or goes quiet. It also enforces a \(Int(HelperConstants.criticalTemperature)) °C safety limit on its own.")
+                    if let error = store.controller.lastError { Text(error).font(.caption).foregroundStyle(.red) }
+                    Text("Changing fan speed writes to the System Management Controller, which needs administrator rights. Zephyr uses a small background helper that only controls the fans and, if you switch on the option above, system sleep. It accepts connections only from this app, and hands the fans back to macOS if the app quits, crashes, or goes quiet. It also enforces a \(Int(HelperConstants.criticalTemperature)) °C safety limit on its own.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

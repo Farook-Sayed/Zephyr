@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 struct ProcessMemory: Identifiable, Codable, Sendable, Equatable {
-    var id: String { name }
+    /// The app bundle's path, or the executable's for a standalone process.
+    var id: String
     var name: String
     var bytes: UInt64
     var processCount: Int
@@ -106,22 +107,32 @@ final class MemoryReader {
 
             var name = ""
             var appPath: String?
+            var key = ""
             if proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count)) > 0 {
                 let path = String(cString: pathBuffer)
                 let parts = path.split(separator: "/", omittingEmptySubsequences: true)
                 if let i = parts.firstIndex(where: { $0.hasSuffix(".app") }) {
                     name = String(parts[i].dropLast(4))
                     appPath = "/" + parts[...i].joined(separator: "/")
+                    key = appPath ?? path
                 } else {
                     name = parts.last.map(String.init) ?? ""
+                    key = path
                 }
             }
             if name.isEmpty { continue }
-            var g = groups[name] ?? ProcessMemory(name: name, bytes: 0, processCount: 0, appPath: appPath)
+            var g = groups[key] ?? ProcessMemory(id: key, name: name, bytes: 0, processCount: 0, appPath: appPath)
             g.bytes += usage.ri_phys_footprint
             g.processCount += 1
-            groups[name] = g
+            groups[key] = g
         }
-        return Array(groups.values.sorted { $0.bytes > $1.bytes }.prefix(limit))
+        let names = Dictionary(groups.values.map { ($0.name, 1) }, uniquingKeysWith: +)
+        return groups.values.sorted { $0.bytes > $1.bytes }.prefix(limit).map { group in
+            guard names[group.name, default: 0] > 1 else { return group }
+            // Two different things with one name: say which folder each is in.
+            var named = group
+            named.name += " (\(URL(fileURLWithPath: group.id).deletingLastPathComponent().lastPathComponent))"
+            return named
+        }
     }
 }

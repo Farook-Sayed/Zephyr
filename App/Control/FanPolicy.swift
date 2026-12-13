@@ -77,6 +77,18 @@ enum FanPolicy {
         return minPercent + (100 - minPercent) * eased
     }
 
+    /// Whole degrees, one node per temperature: two nodes at the same point would make the fan speed jump.
+    static func normalized(_ nodes: [CurveNode]) -> [CurveNode] {
+        var seen = Set<Int>()
+        let kept = nodes.filter { $0.temperature.isFinite && $0.percent.isFinite }.compactMap { node -> CurveNode? in
+            var n = node
+            n.temperature = n.temperature.rounded()
+            n.percent = min(max(n.percent, 0), 100)
+            return seen.insert(Int(min(max(n.temperature, -1000), 1000))).inserted ? n : nil
+        }
+        return kept.count >= 2 ? kept : defaultCurve
+    }
+
     /// Piecewise-linear interpolation through the user's nodes; flat outside the first/last node.
     static func curvePercent(temp: Double, nodes: [CurveNode]) -> Double {
         let n = nodes.sorted { $0.temperature < $1.temperature }

@@ -9,7 +9,10 @@ struct ModePicker: View {
 
     var body: some View {
         let c = store.controller
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+        // A wide row wraps rather than truncating labels in a narrow window.
+        let layout = columns > 2 ? [GridItem(.adaptive(minimum: 140), spacing: 8)]
+            : Array(repeating: GridItem(.flexible(), spacing: 8), count: columns)
+        LazyVGrid(columns: layout, spacing: 8) {
             ForEach(modes) { mode in
                 let selected = c.mode == mode
                 Button {
@@ -41,6 +44,10 @@ struct HelperBanner: View {
         case .ready:
             if let notice = c.helperNotice {
                 Label(notice, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+            }
+            // A helper that answers can still fail a command; the selected mode alone would hide that.
+            if let error = c.lastError {
+                Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
             }
         default:
             VStack(alignment: .leading, spacing: 8) {
@@ -74,7 +81,7 @@ struct HelperBanner: View {
     private func detail(_ s: HelperState) -> String {
         switch s {
         case .requiresApproval: "Allow “Zephyr” under System Settings → General → Login Items & Extensions."
-        case .notFound: "The fan helper isn't installed or can't be reached. Download install-helper.sh from github.com/Farook-Sayed/Zephyr/releases and run it once in Terminal (it asks for your admin password)."
+        case .notFound: "The fan helper isn't installed or can't be reached. Download install-helper.sh from github.com/Farook-Sayed/Zephyr/releases and run it in Terminal (it asks for your admin password). Run it again after updating or rebuilding the app."
         case .unreachable(let m): m
         default: "Reading sensors works as-is. Changing fan speed needs a small background helper — you approve it once."
         }
@@ -91,8 +98,10 @@ struct ManualControls: View {
 
     var body: some View {
         let c = store.controller
-        let fans = store.snapshot.fans
+        // A fan with unreadable limits, or a fixed speed, has no range to put a slider on.
+        let fans = store.snapshot.fans.filter { $0.hasValidRange && $0.maxRPM - $0.minRPM >= 1 }
         VStack(alignment: .leading, spacing: compact ? 8 : 14) {
+            if fans.isEmpty { Text("Fan limits can't be read right now.").font(.caption).foregroundStyle(.secondary) }
             if fans.count > 1 {
                 Toggle("Sync All Fans", isOn: Binding(get: { c.syncAll }, set: { c.syncAll = $0 }))
                     .toggleStyle(.switch).controlSize(.small)
@@ -124,7 +133,8 @@ struct FanSlider: View {
         // In sync mode every fan must be able to reach the value.
         let c = store.controller
         let relevant = c.syncAll ? fans : [fan]
-        return (relevant.map { $0.minRPM / max($0.maxRPM, 1) * 100 }.max() ?? 0).rounded(.up)
+        // Never 100 or more: the slider needs a non-empty range.
+        return min((relevant.map { $0.minRPM / max($0.maxRPM, 1) * 100 }.max() ?? 0).rounded(.up), 99)
     }
 
     private var percent: Double { min(max(store.controller.percent(forFan: fan.id, fan: fan), minPercent), 100) }
@@ -139,7 +149,8 @@ struct FanSlider: View {
         } else {
             lastDetent = nil
         }
-        store.controller.setManualPercent(v.rounded(), fan: fan.id, fans: fans)
+        // The slider moves in whole percent; a typed RPM is kept exactly.
+        store.controller.setManualPercent(allowSnap ? v.rounded() : v, fan: fan.id, fans: fans)
     }
 
     var body: some View {

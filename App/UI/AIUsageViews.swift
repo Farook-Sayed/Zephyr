@@ -34,7 +34,10 @@ struct AIUsageMenuLabel: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .accessibilityLabel("Fan failsafe active")
                 }
-                ForEach(AIProvider.allCases) { provider in
+                if !AIProvider.allCases.contains(where: store.isEnabled) {
+                    Text("AI usage off").foregroundStyle(.secondary)
+                }
+                ForEach(AIProvider.allCases.filter(store.isEnabled)) { provider in
                     let reading = store.reading(for: provider)
                     let remaining = reading?.remaining(at: timeline.date)
                     let isOlder = reading.map { timeline.date.timeIntervalSince($0.reportedAt) > provider.freshness } ?? false
@@ -48,7 +51,7 @@ struct AIUsageMenuLabel: View {
                     .accessibilityLabel(provider.displayName)
                     .accessibilityValue(remaining.map { "\(Int($0.rounded())) percent remaining" + (isOlder ? ", last known reading" : "") } ?? "No current reading")
                 }
-                Text("left").foregroundStyle(.secondary).accessibilityHidden(true)
+                if AIProvider.allCases.contains(where: store.isEnabled) { Text("left").foregroundStyle(.secondary).accessibilityHidden(true) }
             }
         }
         .onAppear { store.refreshIfNeeded() }
