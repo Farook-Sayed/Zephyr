@@ -11,13 +11,11 @@ Swift and SwiftUI, no third-party libraries.</p>
 
 ## Download
 
-**[Download Zephyr 1.0](https://github.com/Farook-Sayed/Zephyr/releases/latest/download/Zephyr-1.0.zip)** (macOS 14 or later, Apple Silicon and Intel). It is signed with a Developer ID and notarized by Apple.
-
-> The 1.0 download is older than this page: it has no lid cool-down, no stay-awake option and none of the later safety fixes. For those, [build from source](#build-from-source).
+**[Download Zephyr 1.1](https://github.com/Farook-Sayed/Zephyr/releases/latest/download/Zephyr-1.1.zip)** (macOS 14 or later, Apple Silicon and Intel). It is signed with a Developer ID and notarized by Apple.
 
 Unzip it, move **Zephyr.app** to Applications and open it; it lives in the menu bar. Monitoring works straight away.
 
-To turn on fan control, download [`install-helper.sh`](https://github.com/Farook-Sayed/Zephyr/releases/latest/download/install-helper.sh) and run it once (it asks for your administrator password):
+To turn on fan control, download [`install-helper.sh`](https://github.com/Farook-Sayed/Zephyr/releases/latest/download/install-helper.sh) and run it (it asks for your administrator password). If you are upgrading from 1.0, run the new script once more:
 
 ```bash
 bash ~/Downloads/install-helper.sh /Applications/Zephyr.app

@@ -24,9 +24,10 @@ plutil -insert ProgramArguments -string "$DEST" -append "$NEW"
 plutil -insert ProgramArguments -string "--app" -append "$NEW"
 plutil -insert ProgramArguments -string "$APP/Contents/MacOS/Zephyr" -append "$NEW"
 HASHES=0
-for ARCH in $(lipo -archs "$APP/Contents/MacOS/Zephyr"); do
-    HASH=$(codesign -d -vvv --arch "$ARCH" "$APP" 2>&1 | sed -n 's/^CDHash=//p')
-    [ -n "$HASH" ] || { echo "Couldn't read the app's code hash ($ARCH)."; exit 1; }
+# One hash per architecture in the app. Asked of codesign, which every Mac has; lipo comes with Apple's developer tools.
+for ARCH in arm64 x86_64; do
+    HASH=$(codesign -d -vvv --arch "$ARCH" "$APP" 2>&1 | sed -n 's/^CDHash=//p') || true
+    [ -n "$HASH" ] || continue
     plutil -insert ProgramArguments -string "--cdhash" -append "$NEW"
     plutil -insert ProgramArguments -string "$HASH" -append "$NEW"
     HASHES=$((HASHES + 1))
