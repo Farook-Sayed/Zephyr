@@ -63,10 +63,12 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if LidMonitor.hasLid {
-                    Section("Stay awake for Claude") {
+                    Section("Stay awake for Claude and ChatGPT") {
                         @Bindable var awake = store.lidAwake
-                        Toggle("Stay awake with the lid closed while Claude is open", isOn: $awake.enabled)
+                        Toggle("Stay awake with the lid closed for remote access", isOn: $awake.enabled)
                         if awake.enabled {
+                            Toggle("While Claude is open", isOn: $awake.forClaude)
+                            Toggle("While ChatGPT is open", isOn: $awake.forChatGPT)
                             Toggle("Only while charging", isOn: $awake.onlyWhileCharging)
                             Stepper(value: $awake.batteryFloor, in: 10...50, step: 5) {
                                 Text("On battery, let it sleep at \(Int(awake.batteryFloor))%")
@@ -74,7 +76,7 @@ struct SettingsView: View {
                             if let line = awake.statusLine { LabeledContent("Now", value: line) }
                             if let error = awake.lastError { Text(error).font(.caption).foregroundStyle(.red) }
                         }
-                        Text("Lets Claude's Remote Control reach your Mac with the lid shut. While this is active the Mac does not go to sleep at all, lid open or closed. Closing the lid locks the screen and turns it off, and if the closed Mac stays above \(Int(AwakePolicy.heatLimit)) °C for two minutes, it sleeps. Neither applies while an external monitor is connected. Never put it in a bag while awake.")
+                        Text("Lets Claude or ChatGPT on your phone reach your Mac with the lid shut. Zephyr checks only whether the app is open, not whether its remote access is switched on. While this is active the Mac does not go to sleep at all, lid open or closed. Closing the lid locks the screen and turns it off, and if the closed Mac stays above \(Int(AwakePolicy.heatLimit)) °C for two minutes, it sleeps. Neither applies while an external monitor is connected. Never put it in a bag while awake.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

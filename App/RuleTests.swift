@@ -154,7 +154,7 @@ enum RuleTests {
     // MARK: Stay awake
 
     private static func stayAwake(_ failures: inout [String]) {
-        let base = AwakePolicy.Input(holding: false, stale: false, claudeRunning: true, lidClosed: false, externalDisplay: false,
+        let base = AwakePolicy.Input(holding: false, stale: false, appRunning: true, lidClosed: false, externalDisplay: false,
                                      hasBattery: true, batteryPercent: 60, onAC: true, draining: false, floor: 20,
                                      onlyWhileCharging: false, overheated: false)
         func expect(_ name: String, _ want: AwakePolicy.Block?, _ change: (inout AwakePolicy.Input) -> Void) {
@@ -164,7 +164,7 @@ enum RuleTests {
         }
         expect("lid open, on AC", nil) { _ in }
         expect("no recent readings", .noData) { $0.stale = true; $0.holding = true }
-        expect("Claude closed", .claudeNotRunning) { $0.claudeRunning = false }
+        expect("no chosen app open", .appNotRunning) { $0.appRunning = false }
         expect("low battery on AC still holds", nil) { $0.batteryPercent = 5 }
         expect("weak charger below floor", .batteryLow) { $0.batteryPercent = 18; $0.draining = true }
         expect("on battery above margin", nil) { $0.onAC = false }
@@ -179,6 +179,21 @@ enum RuleTests {
         expect("monitor attached, closed", nil) { $0.lidClosed = true; $0.externalDisplay = true; $0.overheated = true }
 
         let t = ContinuousClock.now
+        func open(_ name: String, _ want: [RemoteApp], chosen: [RemoteApp], seen: [RemoteApp: Int], holding: Bool = false) {
+            let got = AwakePolicy.openApps(chosen: chosen, lastSeen: seen.mapValues { t - .seconds($0) }, now: t, holding: holding)
+            if got != want { failures.append("awake apps: \(name): got \(got)") }
+        }
+        let both = RemoteApp.allCases
+        open("ChatGPT alone", [.chatGPT], chosen: [.chatGPT], seen: [.chatGPT: 0])
+        open("Claude open but unticked", [], chosen: [.chatGPT], seen: [.claude: 0])
+        open("unticking drops a held app at once", [.chatGPT], chosen: [.chatGPT], seen: [.claude: 0, .chatGPT: 0], holding: true)
+        open("both open", both, chosen: both, seen: [.claude: 0, .chatGPT: 0])
+        open("nothing ticked", [], chosen: [], seen: [.claude: 0, .chatGPT: 0], holding: true)
+        open("never seen", [], chosen: both, seen: [:])
+        open("restart while holding", [.chatGPT], chosen: both, seen: [.chatGPT: 59], holding: true)
+        open("gone for good", [], chosen: both, seen: [.chatGPT: 61], holding: true)
+        open("seen too long ago to start", [], chosen: both, seen: [.chatGPT: 6])
+
         if AwakePolicy.overheated(hotSince: t - .seconds(119), now: t, critical: false) { failures.append("heat: released before 2 min") }
         if !AwakePolicy.overheated(hotSince: t - .seconds(121), now: t, critical: false) { failures.append("heat: not released after 2 min") }
         if !AwakePolicy.overheated(hotSince: nil, now: t, critical: true) { failures.append("heat: critical pressure ignored") }

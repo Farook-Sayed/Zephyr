@@ -50,7 +50,7 @@ enum SelfTest {
             print("Lid cool-down rule: cool+closed→\(cd(false, true, 44))  boundary 45→\(cd(false, true, 45))  warm 46→\(cd(false, true, 46))  already active at 49→\(cd(true, true, 49))  at 51→\(cd(true, true, 51))  lid open→\(cd(true, false, 30))  no reading→\(cd(false, true, nil)) (macOS keeps the fans)")
             let failures = RuleTests.run()
             print("Safety rule checks: " + (failures.isEmpty ? "all passed" : "FAILED — " + failures.joined(separator: "; ")))
-            print("Stay-awake inputs: Claude running=\(!NSRunningApplication.runningApplications(withBundleIdentifier: LidAwakeController.claudeBundleID).isEmpty) external display=\(LidScreen.hasExternalDisplay) locked=\(LidScreen.isLocked) brightness=\(f(LidScreen.brightness().map(Double.init), "", 2)) SleepDisabled=\(PowerRoot.bool("SleepDisabled").map(String.init) ?? "n/a")")
+            print("Stay-awake inputs: \(RemoteApp.allCases.map { "\($0.name) running=\(!NSRunningApplication.runningApplications(withBundleIdentifier: $0.bundleID).isEmpty)" }.joined(separator: " ")) external display=\(LidScreen.hasExternalDisplay) locked=\(LidScreen.isLocked) brightness=\(f(LidScreen.brightness().map(Double.init), "", 2)) SleepDisabled=\(PowerRoot.bool("SleepDisabled").map(String.init) ?? "n/a")")
             let rec = "/Applications/Zephyr.app/Contents/MacOS/ZephyrUsage"
             let stacked = "zephyr_input=$(/bin/cat); printf '%s' \"$zephyr_input\" | '\(rec)'; printf '%s' \"$zephyr_input\" | (\n'/x/Zephyr' --record-claude-usage\n)"
             let own = "~/.claude/my-line.sh"

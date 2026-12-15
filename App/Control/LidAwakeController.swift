@@ -1,21 +1,23 @@
 import AppKit
 import Observation
 
-/// "Stay awake for Claude": keeps the Mac awake with the lid closed while Claude is open, within the limits in
+/// "Stay awake": keeps the Mac awake with the lid closed while Claude or ChatGPT is open, within the limits in
 /// `AwakePolicy`. The root helper flips the sleep setting; locking and dimming happen here.
 @MainActor
 @Observable
 final class LidAwakeController {
-    static let claudeBundleID = "com.anthropic.claudefordesktop"
-
     // MARK: User settings
     var enabled: Bool { didSet { defaults.set(enabled, forKey: "awakeEnabled"); changed() } }
+    var forClaude: Bool { didSet { defaults.set(forClaude, forKey: "awakeForClaude"); changed() } }
+    var forChatGPT: Bool { didSet { defaults.set(forChatGPT, forKey: "awakeForChatGPT"); changed() } }
     var onlyWhileCharging: Bool { didSet { defaults.set(onlyWhileCharging, forKey: "awakeOnlyCharging"); changed() } }
     var batteryFloor: Double { didSet { defaults.set(batteryFloor, forKey: "awakeBatteryFloor"); changed() } }
 
     // MARK: State
     private(set) var holding = false
     private(set) var block: AwakePolicy.Block?
+    /// The ticked apps that are open now.
+    private(set) var openApps: [RemoteApp] = []
     private(set) var lastError: String?
     /// Lid closed on its own (no monitor) while Zephyr is keeping the Mac awake.
     private(set) var closedAndAwake = false
@@ -25,7 +27,7 @@ final class LidAwakeController {
     @ObservationIgnored private var snapshot = Snapshot.empty
     @ObservationIgnored private var helperSupported = false
     // Monotonic times throughout: changing the clock must not stretch a safety limit.
-    @ObservationIgnored private var claudeLastSeen: ContinuousClock.Instant?
+    @ObservationIgnored private var lastSeen: [RemoteApp: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var hotSince: ContinuousClock.Instant?
     @ObservationIgnored private var lastRenewal: ContinuousClock.Instant?
     @ObservationIgnored private var lockRequested: ContinuousClock.Instant?
@@ -43,9 +45,21 @@ final class LidAwakeController {
     init(helper: HelperClient) {
         self.helper = helper
         enabled = defaults.bool(forKey: "awakeEnabled")
+        // Claude is ticked unless unticked, so 1.1 settings carry on. ChatGPT is a new choice.
+        forClaude = defaults.object(forKey: "awakeForClaude") == nil || defaults.bool(forKey: "awakeForClaude")
+        forChatGPT = defaults.bool(forKey: "awakeForChatGPT")
         onlyWhileCharging = defaults.bool(forKey: "awakeOnlyCharging")
         let floor = defaults.double(forKey: "awakeBatteryFloor")
         batteryFloor = floor > 0 ? min(max(floor, 10), 50) : 20
+    }
+
+    var chosenApps: [RemoteApp] {
+        RemoteApp.allCases.filter {
+            switch $0 {
+            case .claude: forClaude
+            case .chatGPT: forChatGPT
+            }
+        }
     }
 
     /// Call once at launch: undo a dimmed screen left by a crash, and notice a restart or shutdown.
@@ -79,7 +93,12 @@ final class LidAwakeController {
             return stop()
         }
         let now = ContinuousClock.now
-        if !NSRunningApplication.runningApplications(withBundleIdentifier: Self.claudeBundleID).isEmpty { claudeLastSeen = now }
+        let chosen = chosenApps
+        for app in chosen where !NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).isEmpty {
+            lastSeen[app] = now
+        }
+        let open = AwakePolicy.openApps(chosen: chosen, lastSeen: lastSeen, now: now, holding: holding)
+        if open != openApps { openApps = open }
         let lidClosed = LidMonitor.isClosed
         let external = LidScreen.hasExternalDisplay
 
@@ -94,11 +113,10 @@ final class LidAwakeController {
         let stale = snapshotAt.map { now - $0 > gap } ?? true || (laptop && (power.map { now - $0.at > gap } ?? true))
         let battery = power?.battery ?? snapshot.battery
         let adapter = power?.adapter ?? snapshot.adapter
-        let claudeWindow = Duration.seconds(holding ? AwakePolicy.claudeGrace : 5)
         let input = AwakePolicy.Input(
             holding: holding,
             stale: stale,
-            claudeRunning: claudeLastSeen.map { now - $0 <= claudeWindow } ?? false,
+            appRunning: !open.isEmpty,
             lidClosed: lidClosed,
             externalDisplay: external,
             hasBattery: laptop,
@@ -210,13 +228,14 @@ final class LidAwakeController {
     var statusLine: String? {
         guard enabled else { return nil }
         if holding {
-            if closedAndAwake { return "Awake with the lid closed for Claude" }
+            let apps = openApps.map(\.name).joined(separator: " and ")
+            if closedAndAwake { return "Awake with the lid closed for \(apps)" }
             // With a monitor attached this is ordinary clamshell use: no lock, dimming or heat cut-off.
             if LidScreen.hasExternalDisplay { return "Staying awake; with a monitor attached Zephyr won't lock or heat-limit" }
-            return "Will stay awake for Claude if you close the lid"
+            return "Will stay awake for \(apps) if you close the lid"
         }
         if !helperSupported { return "Stay awake needs the updated fan helper" }
         if lockFailed { return "Stopped: the screen couldn't be locked" }
-        return block?.message
+        return block?.message(chosen: chosenApps)
     }
 }

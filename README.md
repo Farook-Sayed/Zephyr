@@ -35,7 +35,7 @@ bash ~/Downloads/install-helper.sh /Applications/Zephyr.app
 
 **With the lid closed** (MacBooks)
 - **Cool-down:** in a fan mode other than Automatic, macOS takes the fans back once the lid is closed and the Mac is cool.
-- **Stay awake for Claude (optional, off by default):** keeps the Mac awake with the lid closed while Claude desktop is open. [Details and cautions](#stay-awake-for-claude).
+- **Stay awake for Claude and ChatGPT (optional, off by default):** keeps the Mac awake with the lid closed while Claude desktop or ChatGPT is open. [Details and cautions](#stay-awake-for-claude).
 
 **Monitoring**
 - **Fans and thermals:** current, minimum, maximum and target RPM; CPU, GPU, SSD, battery and enclosure temperatures.
@@ -58,20 +58,27 @@ bash ~/Downloads/install-helper.sh /Applications/Zephyr.app
 
 ![Storage and GPU](docs/screenshots/storage.png)
 
-## Stay awake for Claude
+<a name="stay-awake-for-claude"></a>
 
-Switch it on in Settings so that Claude's Remote Control can still reach your Mac with the lid shut. It needs the fan helper.
+## Stay awake for Claude and ChatGPT
+
+> ChatGPT support is not in the 1.1 download. Until the next release, [build from source](#build-from-source) to get it.
+
+Switch it on in Settings so that Claude or ChatGPT on your phone can still reach your Mac with the lid shut. Choose which apps count: Claude is ticked to start with, ChatGPT is not. Zephyr checks only whether the app is open, not whether its remote access is switched on, so set that up in the app itself. It needs the fan helper.
+
+The ChatGPT desktop app hosts Codex. The Codex command line on its own does not count. Detection has been checked with ChatGPT desktop 26.1209 only.
 
 While it is active:
 
 - **The Mac does not sleep at all**, lid open or closed.
 - **Closing the lid** locks the screen and turns the backlight off. If the screen can't be locked, the Mac is allowed to sleep instead.
 - **Fans** are driven by Zephyr in Automatic mode once the closed Mac passes 50 °C.
-- **It lets the Mac sleep again** when Claude desktop quits, the battery reaches your floor while unplugged (20% by default), a closed Mac stays above 90 °C for two minutes or reports critical thermal pressure, sensor readings stop, or the app stops renewing the hold. *Only while charging* is also available.
+- **It lets the Mac sleep again** when the ticked apps have all quit, the battery reaches your floor while unplugged (20% by default), a closed Mac stays above 90 °C for two minutes or reports critical thermal pressure, sensor readings stop, or the app stops renewing the hold. *Only while charging* is also available.
 
 Cautions:
 
 - **Never put a Mac that is being kept awake in a bag.** Keep it on a hard surface.
+- **Controlling apps on a closed Mac is not supported.** Zephyr keeps the screen locked, so do not count on either assistant clicking through apps while the lid is shut.
 - **With an external monitor attached**, closing the lid does not lock the screen or apply the heat limit.
 - **Heavy work can end it.** An Xcode build on an M5 Pro drove single CPU sensors above 100 °C, so a long build with the lid closed would put the Mac to sleep.
 - It relies on `pmset disablesleep` and private screen-lock and brightness interfaces, all undocumented, which a macOS update can break.
@@ -82,7 +89,8 @@ Cautions:
 |---|---|
 | **Verified by the author** | MacBook Pro with M5 Pro (`Mac17,9`), macOS 27: sensor readings and fan control. The [release notes](https://github.com/Farook-Sayed/Zephyr/releases/latest) say what was checked for each release |
 | **Stay awake, on the same Mac and on power** | Lid closed twice for a few minutes: stayed awake and online, screen locked and dark, fans running, brightness restored on opening, and a Claude Remote Control message from a phone got through |
-| **Stay awake, not yet tested** | On battery, the heat limit, and going to sleep when the hold ends with the lid closed |
+| **Stay awake with ChatGPT, on battery** | Lid closed for about two and a half minutes: stayed awake and online with the screen locked, and ChatGPT answered a request from a phone. The hold came from the Claude option, before the ChatGPT option existed |
+| **Stay awake, not yet tested** | A hold started by the ChatGPT option itself, the battery floor, long runs on battery, the heat limit, and going to sleep when the hold ends with the lid closed |
 | **Builds, but untested** | Intel Macs, other Apple Silicon models, macOS 14 to 26 |
 
 Sensor and fan keys differ between Mac models. Treat fan control on anything other than the verified model as experimental, and please open an issue with your model identifier.
@@ -129,7 +137,7 @@ A read-only self-test prints one sensor sweep, checks the safety rules against s
 
 ## How fan control stays safe
 
-The app runs without privileges. A small helper runs as root and does two things: it writes fan settings, and it switches system sleep off and back on for *Stay awake for Claude*.
+The app runs without privileges. A small helper runs as root and does two things: it writes fan settings, and it switches system sleep off and back on for *Stay awake for Claude and ChatGPT*.
 
 - The helper checks the code signature of whatever connects to it.
 - If the app quits, crashes or goes silent for 20 seconds, the helper hands the fans back to macOS.
